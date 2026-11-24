@@ -1,5 +1,6 @@
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from functools import partial, cache
 
@@ -10,7 +11,7 @@ from opensearchpy.helpers import bulk
 from tqdm import tqdm
 from tqdm.contrib.logging import logging_redirect_tqdm
 
-from granule import get_granule_for_collection, Granule
+from granule import does_collection_use_iso_xml, get_granule_for_collection, Granule
 from granule.collection import Collection, CCID_MAP, GRQ_MAP
 from opera_commons.es_connection import get_grq_es
 from opera_commons.logger import get_logger
@@ -63,6 +64,13 @@ def get_parser():
         action='store_false',
         dest='use_temporal',
         help='Toggle for using revision date range rather than temporal range in the query.'
+    )
+
+    parser.add_argument(
+        '--allow-iso',
+        action='store_true',
+        dest='allow_iso',
+        help='If set, pull ISO XML files for further metadata gathering. Currently only applicable to DSWx-S1.'
     )
 
     return parser
@@ -169,7 +177,9 @@ def cmr_to_grq(cmr_url, ccid, start, end, es_conn, bbox=None, func=None, use_tem
 @cache
 def _is_index_writable(index, es_conn):
     try:
-        settings = es_conn.indices.get(index=index)
+        settings = es_conn.indices.get(index=index, ignore_unavailable=True)
+        if settings is None:
+            return True
     except NotFoundError:
         # The index does not exist yet. It will be auto-created by the bulk insert, and a freshly
         # created index is never blocked, so treat it as writable.
@@ -245,7 +255,7 @@ def _create_and_insert_grq(granules, es_conn):
     return inserted_docs, errors, skipped
 
 
-def _convert_and_dedupe(cmr_items, coll: Collection, dedupe_ids=None) -> list[Granule]:
+def _convert_and_dedupe(cmr_items, coll: Collection, dedupe_ids=None, allow_iso=False) -> list[Granule]:
     if len(cmr_items) == 0:
         return []
 
@@ -256,13 +266,26 @@ def _convert_and_dedupe(cmr_items, coll: Collection, dedupe_ids=None) -> list[Gr
     n_deduped_granules = 0
 
     with logging_redirect_tqdm():
-        for item in tqdm(cmr_items, desc='Parsing CMR items: ', leave=False):
-            granule = get_granule_for_collection(coll, item)
+        if allow_iso and does_collection_use_iso_xml(coll):
+            with ThreadPoolExecutor() as executor:
+                futures = [executor.submit(get_granule_for_collection, coll=coll, cmr_item=item, allow_iso=allow_iso)
+                           for item in cmr_items]
 
-            if granule.id not in dedupe_ids:
-                deduped_granules.append(granule)
-            else:
-                n_deduped_granules += 1
+                for future in tqdm(as_completed(futures), total=len(futures), desc='Parsing CMR items: ', leave=False):
+                    granule = future.result()
+
+                    if granule.id not in dedupe_ids:
+                        deduped_granules.append(granule)
+                    else:
+                        n_deduped_granules += 1
+        else:
+            for item in tqdm(cmr_items, desc='Parsing CMR items: ', leave=False):
+                granule = get_granule_for_collection(coll, item, allow_iso=allow_iso)
+
+                if granule.id not in dedupe_ids:
+                    deduped_granules.append(granule)
+                else:
+                    n_deduped_granules += 1
 
     logger.info(f'Deduped {n_deduped_granules:,} granules')
 
@@ -291,7 +314,7 @@ def main(args):
         CMR_URL, ccid, args.start_date, args.end_date, es_conn,
         bbox=args.bbox,
         use_temporal=args.use_temporal,
-        func=partial(_convert_and_dedupe, coll=args.collection, dedupe_ids=existing_doc_ids)
+        func=partial(_convert_and_dedupe, coll=args.collection, dedupe_ids=existing_doc_ids, allow_iso=args.allow_iso),
     )
 
     logger.info(f'CMR -> GRQ copy finished in {datetime.now() - query_start}: '
