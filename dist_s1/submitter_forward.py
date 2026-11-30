@@ -160,11 +160,27 @@ def evaluate(filter_tile_id):
         aci = sc["aci"]
 
         tile_id = sc["tile_id"]
-        logger.info(f"Submitting download job for oldest NULL batch in {tile_id}: {batch_id}")
 
         # read DIST-S1 lookup DB
         dist_products, bursts_to_products, product_to_bursts, _ = localize_dist_burst_db()
-        download_job_submitter = DownloadJobSubmitter(logger=logger, dist_dependency=DistDependency(logger, dist_products, bursts_to_products, product_to_bursts, settings, proc_mode="forward"), es_conn=RTCForDistProductCatalog(logger), settings=settings)
+        dist_dependency = DistDependency(logger, dist_products, bursts_to_products, product_to_bursts, settings, proc_mode="forward")
+
+        # historical and forward state-configs overlap at the seam. never produce a batch twice.
+        existing_product = dist_dependency.find_existing_product(batch_id)
+        if existing_product is not None:
+            dist_s1_product_id = existing_product["_source"]["id"]
+            logger.info(f"Skipping {tile_id}: DIST-S1 product already exists for {batch_id}. Marking COMPLETED. {dist_s1_product_id=}")
+            dao.update_state_config_fields(batch_id, status="COMPLETED", dist_s1_product_id=dist_s1_product_id)
+            results.setdefault("tiles_product_exists", []).append(tile_id)
+            continue
+        active_job = dist_dependency.find_active_job(batch_id)
+        if active_job is not None:
+            logger.info(f'Skipping {tile_id}: job already in progress for {batch_id}. {active_job["_source"]["job_id"]=}')
+            results.setdefault("tiles_job_active", []).append(tile_id)
+            continue
+
+        logger.info(f"Submitting download job for oldest NULL batch in {tile_id}: {batch_id}")
+        download_job_submitter = DownloadJobSubmitter(logger=logger, dist_dependency=dist_dependency, es_conn=RTCForDistProductCatalog(logger), settings=settings)
         batch_id_to_current_urls_map = {sc["download_batch_id"]: sc["current_urls"]}
         batch_id_to_baseline_urls_map = {sc["download_batch_id"]: sc["baseline_urls"]}
         download_job_ids = download_job_submitter.submit_download_jobs(

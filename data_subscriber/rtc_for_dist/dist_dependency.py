@@ -3,7 +3,7 @@ from enum import StrEnum
 
 from data_subscriber.dist_s1_utils import (previous_product_download_batches_from_rtc)
 from data_subscriber.es_conn_util import get_document_count, get_document_timestamp_min_max
-from dist_s1.forward_state_config_dao import fix_batch_id
+from dist_s1.forward_state_config_dao import fix_batch_id, to_historical_batch_id
 from opera_commons.es_connection import get_grq_es, get_mozart_es
 from util.opensearch_helpers import pit_scan
 
@@ -119,11 +119,7 @@ class DistDependency:
                 None  # previous_tile_job_id
             )
         
-        # TODO chrisjrd: refactor to remove. added for proper forward mode job lookup due to differences in batch_id between forward and historical.
-        prev_tile_job = self.find_job_download_batch_id(fix_batch_id(prev_product_download_batch_id))
-        if not prev_tile_job:  # no forward mode job found. check for historical mode job.
-            prev_tile_job = self.find_job_download_batch_id(prev_product_download_batch_id)
-
+        prev_tile_job = self.find_active_job(prev_product_download_batch_id)
         if prev_tile_job is not None:
             self.logger.info(f"Previous tile job found in state {prev_tile_job['_source']['status']}")
             return (
@@ -208,29 +204,10 @@ class DistDependency:
         # forward mode never looks past: it waits on the immediate previous batch.
         for prev_product_download_batch_id in prev_product_download_batch_ids:
             self.logger.info(f"Searching for previous tile product: {prev_product_download_batch_id} in GRQ products")
-            trigger_dataset_ids = [
-                prev_product_download_batch_id,  # historical mode, e.g. p36TYL_0_S1A_a368
-                fix_batch_id(prev_product_download_batch_id),  # forward mode, e.g. 36TYL_0_S1A_368
-            ]
-            results = self.grq_es.search(
-                index=GRQ_ES_DIST_S1_INDEX,
-                body={
-                    "query": {
-                        "bool": {
-                            "must": [
-                                {"terms": {
-                                    "metadata.accountability.L3_DIST_S1.trigger_dataset_id.keyword": trigger_dataset_ids}}
-                            ]
-                        }
-                    }
-                }
-            )["hits"]["hits"]
-            if results:
-                if len(results) > 1:
-                    # Choose the one with the latest acquisition datetime and production datetime (tiebreak)
-                    self.logger.warning(f"Multiple previous tile products found in GRQ ES. Choosing the one with the latest ID (acquisition datetime + production datetime).")
+            previous_tile_product = self.find_existing_product(prev_product_download_batch_id)
+            if previous_tile_product is not None:
                 return (
-                    max(results, key=lambda x: x["_source"]["id"]),  # latest_hit
+                    previous_tile_product,  # latest_hit | None
                     None  # prev_product_download_batch_id
                 )
             if self.proc_mode == "historical" and self.was_skipped_historical(prev_product_download_batch_id):
@@ -247,6 +224,37 @@ class DistDependency:
             None,  # latest_hit
             None  # prev_product_download_batch_id
         )
+
+    def find_existing_product(self, download_batch_id):
+        """Find the DIST-S1 product for a batch, whether produced in historical or forward mode."""
+        trigger_dataset_ids = [
+            to_historical_batch_id(download_batch_id),  # historical mode, e.g. p36TYL_0_S1A_a368
+            fix_batch_id(download_batch_id),  # forward mode, e.g. 36TYL_0_S1A_368
+        ]
+        results = self.grq_es.search(
+            index=GRQ_ES_DIST_S1_INDEX,
+            body={
+                "query": {
+                    "bool": {
+                        "must": [
+                            {"terms": {
+                                "metadata.accountability.L3_DIST_S1.trigger_dataset_id.keyword": trigger_dataset_ids}}
+                        ]
+                    }
+                }
+            }
+        )["hits"]["hits"]
+        if not results:
+            return None
+        if len(results) > 1:
+            # Choose the one with the latest acquisition datetime and production datetime (tiebreak)
+            self.logger.warning(f"Multiple DIST-S1 products found for {download_batch_id=}. Choosing the one with the latest ID (acquisition datetime + production datetime).")
+        return max(results, key=lambda x: x["_source"]["id"])
+
+    def find_active_job(self, download_batch_id):
+        """Find an in-flight download or SCIFLO job for a batch, whether submitted in historical or forward mode."""
+        return (self.find_job_download_batch_id(fix_batch_id(download_batch_id))
+                or self.find_job_download_batch_id(to_historical_batch_id(download_batch_id)))
 
     def was_skipped_historical(self, download_batch_id):
         results = self.grq_es.search(

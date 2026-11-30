@@ -19,6 +19,11 @@ def fix_batch_id(batch_id):
     return batch_id
 
 
+def to_historical_batch_id(batch_id):
+    tile_id, agn, satellite, aci = fix_batch_id(batch_id).split("_")
+    return f"p{tile_id}_{agn}_{satellite}_a{aci}"
+
+
 def upsert_state_config(
     batch_id: str,
     rtc_granule_ids: list[str],
