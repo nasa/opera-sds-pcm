@@ -17,7 +17,7 @@ variable "artifactory_mirror_url" {
 }
 
 variable "hysds_release" {
-  default = "v6.4.6"
+  default = "v6.4.7"
 }
 
 variable "pcm_repo" {
@@ -381,7 +381,7 @@ variable "pge_releases" {
     "cslc_s1"  = "2.1.4"
     "rtc_s1"   = "2.1.5"
     "dswx_s1"  = "3.0.5"
-    "disp_s1"  = "3.0.13"
+    "disp_s1"  = "3.0.14"
     "dswx_ni"  = "4.0.0"
     "dist_s1"  = "6.0.3"
     "tropo"    = "3.0.0-rc.1.0-tropo"
