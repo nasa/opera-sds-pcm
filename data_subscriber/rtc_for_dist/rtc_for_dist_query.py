@@ -20,7 +20,7 @@ from data_subscriber.dist_s1_utils import (localize_dist_burst_db, process_dist_
 from data_subscriber.es_conn_util import get_document_timestamp_min_max
 from data_subscriber.geojson_utils import localize_include_exclude, filter_granules_by_regions
 from data_subscriber.query import BaseQuery, DateTimeRange, get_query_timerange
-from data_subscriber.rtc import mgrs_bursts_collection_db_client
+from data_subscriber.rtc.mgrs_bursts_collection_db_client import reduce_bursts_to_cmr_patterns
 from data_subscriber.rtc_for_dist.baseline_granule_retriever import BaselineGranuleRetriever
 from data_subscriber.rtc_for_dist.dist_dependency import DistDependency, \
     INDEX_PATTERN_MAP, get_rtc_cache_source, FIELD_REF_PREFIX_BY_RTC_CACHE_SOURCE
@@ -195,7 +195,7 @@ class RtcForDistCmrQuery(BaseQuery):
 
             if "tile_filter" in self.args and self.args.tile_filter:
                 self.logger.info(f"{self.args.tile_filter=}")
-                rtc_native_id_patterns = rtc_native_id_patterns_from_tiles(self.args.tile_filter)
+                rtc_native_id_patterns = rtc_native_id_patterns_from_tiles(self.args.tile_filter, self.dist_products, self.product_to_bursts)
                 self.args.native_id_patterns = rtc_native_id_patterns  # NOTE: informal arg being added here
                 granules = asyncio.run(self.query_func(timerange, now))
             else:
@@ -692,11 +692,16 @@ You should update the cmr_rtc_cache using tools/populate_cmr_rtc_cache.py first.
         es_conn.process_url([], granule, job_id, query_dt, temporal_extent_beginning_dt, revision_date_dt, bulk=bulk, *args, **kwargs)
 
 
-def rtc_native_id_patterns_from_tiles(tiles: Union[list[str], set[str]]) -> set:
+def rtc_native_id_patterns_from_tiles(tiles: Union[list[str], set[str]], dist_products: dict, product_to_bursts: dict) -> set:
     """Given a list of tiles, return the CMR native-id[] query param required to query by native IDs."""
-    tiles = tiles if type(tiles) is set else set(tiles)
-    def contains_matching_tiles(mgrs_tiles_parsed):
-        return not not mgrs_tiles_parsed.intersection(tiles)
-    df = mgrs_bursts_collection_db_client.cached_load_mgrs_burst_db(filter_land=True)
-    df = df[df["mgrs_tiles_parsed"].apply(contains_matching_tiles)]
-    return mgrs_bursts_collection_db_client.get_reduced_rtc_native_id_patterns(df)
+    tiles = set(tiles)
+    unknown_tiles = tiles - dist_products.keys()
+    if unknown_tiles:
+        raise ValueError(f"Tiles not found in DIST-S1 burst database: {unknown_tiles}")
+    burst_ids = {
+        burst_id
+        for tile in tiles
+        for product_id in dist_products[tile]
+        for burst_id in product_to_bursts[product_id]
+    }
+    return reduce_bursts_to_cmr_patterns({f"OPERA_L2_RTC-S1_{burst_id}" for burst_id in burst_ids})

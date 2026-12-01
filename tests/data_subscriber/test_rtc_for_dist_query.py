@@ -17,7 +17,7 @@ from data_subscriber.url import determine_acquisition_cycle
 from data_subscriber.cslc_utils import parse_r2_product_file_name
 from data_subscriber.dist_s1_utils import localize_dist_burst_db, basic_decorate_granule
 from data_subscriber.parser import create_parser
-from data_subscriber.rtc_for_dist.rtc_for_dist_query import RtcForDistCmrQuery
+from data_subscriber.rtc_for_dist.rtc_for_dist_query import RtcForDistCmrQuery, rtc_native_id_patterns_from_tiles
 from datetime import datetime, timedelta, timezone
 from data_subscriber.cmr import DateTimeRange
 
@@ -34,7 +34,8 @@ _granules_1 =  ['OPERA_L2_RTC-S1_T168-359433-IW1_20231217T052425Z_20231220T05580
 _granules_2 = ['OPERA_L2_RTC-S1_T168-359430-IW3_20231217T052419Z_20231220T055805Z_S1A_30_v1.0']
 
 _settings_yaml_values = {"DIST_S1_TRIGGERING": 
-                         {"DEFAULT_DIST_S1_QUERY_GRACE_PERIOD_MINUTES": 210, 
+                         {"DEFAULT_DIST_S1_QUERY_GRACE_PERIOD_MINUTES": 210,
+                          "DEFAULT_DIST_S1_WINDOW_DELTA_DAYS": 60,
                           "MIN_CMR_RTC_CACHE_DOCUMENT_COUNT": 30000, 
                           "WARN_CMR_RTC_CACHE_DOCUMENT_COUNT": 150000,
                           "MIN_CMR_RTC_CACHE_DOCUMENT_DATE_RANGE_DAYS": 20,
@@ -211,6 +212,21 @@ def test_determine_download_granules_grace_period(monkeypatch):
     assert 'p33VUF_5_S1A_a302' in download_batch_id_to_granules
     assert len(download_batch_id_to_granules["p33VUF_5_S1A_a302"]) == 1
 
+
+def test_rtc_native_id_patterns_from_tiles():
+    tile_to_dist_products = {"01FBE": {"01FBE_0", "01FBE_1"}, "01FBF": {"01FBF_1"}}
+    products_to_bursts = {
+        "01FBE_0": {"T058-123813-IW3", "T058-123814-IW3"},
+        "01FBE_1": {"T081-173674-IW1"},
+        "01FBF_1": {"T081-173675-IW1"},
+    }
+    patterns = rtc_native_id_patterns_from_tiles(["01FBE"], tile_to_dist_products, products_to_bursts)
+
+    assert patterns == {
+        "OPERA_L2_RTC-S1_T058-123813-IW3*",
+        "OPERA_L2_RTC-S1_T058-123814-IW3*",
+        "OPERA_L2_RTC-S1_T081-173674-IW1*",
+    }
 
 """def test_reprocessing_by_native_id(caplog):
     ''' Tests reprocessing query commands and high-level processing when specifying a native_id'''
