@@ -71,9 +71,17 @@ def run():
 
     batch_id = args.batch_id
     if not batch_id:
-        context_dict = load_job_context()
-        product_metadata = get_product_metadata(context_dict)
-        batch_id = product_metadata.get("batch_id")
+        if not Path("_context.json").exists():  # CLI run
+            logger.debug("_context.json not found. Assuming CLI run.")
+            pass
+        else:
+            context_dict = load_job_context()
+            if not context_dict.get("product_metadata"):  # timer-based run -> evaluate all
+                logger.debug("product_metadata not found. Assuming timer run.")
+                pass
+            else:  # user rule trigger-based run
+                product_metadata = get_product_metadata(context_dict)
+                batch_id = product_metadata["batch_id"]
 
     if not batch_id:
         evaluator.evaluate_all()
