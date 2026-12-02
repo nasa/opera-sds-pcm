@@ -13,7 +13,7 @@ from data_subscriber.cmr import ProductType, COLLECTION_TO_PRODUCT_TYPE_MAP, _fi
 from data_subscriber.rtc import mgrs_bursts_collection_db_client as mbc_client
 from opera_commons.es_connection import get_grq_es
 from opera_commons.logger import get_logger
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 from rtc_utils import rtc_granule_regex
 
 logger = get_logger()

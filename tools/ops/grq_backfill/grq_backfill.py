@@ -14,7 +14,7 @@ from granule import get_granule_for_collection, Granule
 from granule.collection import Collection, CCID_MAP, GRQ_MAP
 from opera_commons.es_connection import get_grq_es
 from opera_commons.logger import get_logger
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 CMR_URL = 'https://cmr.earthdata.nasa.gov/search/granules.umm_json_v1_4'
 

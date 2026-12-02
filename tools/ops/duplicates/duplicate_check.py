@@ -10,7 +10,7 @@ import backoff
 import opensearchpy
 import requests
 
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 logging.basicConfig(
     level=logging.INFO,
