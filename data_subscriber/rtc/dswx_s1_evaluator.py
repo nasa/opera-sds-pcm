@@ -39,7 +39,7 @@ from util.exec_util import exec_wrapper
 from util.geo_util import area_from_polygon
 from util.job_util import is_running_outside_verdi_worker_context as is_not_verdi
 from util.job_util import supply_job_id
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 logger = get_logger()
 
