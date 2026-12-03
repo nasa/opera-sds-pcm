@@ -189,9 +189,9 @@ def dswx_s1_filter(product_id):
 
     if current_bursts == previous_bursts:
         return False, 'Burst coverage unchanged'
-    elif previous_bursts.issubset(current_bursts):
+    elif previous_bursts < current_bursts:
         return True, 'Burst coverage expanded'
-    elif current_bursts.issubset(previous_bursts):
+    elif current_bursts < previous_bursts:
         return True, ('WARNING: Burst coverage reduced -- this can happen if the previous granule was backfilled '
                       'without ISO XML metadata')
     else:
