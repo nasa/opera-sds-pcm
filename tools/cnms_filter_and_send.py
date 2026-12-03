@@ -79,14 +79,22 @@ def dswx_s1_filter(product_id):
     # 2. Query for all granules with same config: input SC (expired + unexpired) OR no input SC w/ same tile ID and
     #      acquisition time within +/- of product's acq time
 
+    input_id = current_granule['metadata'].get('input_granule_id', '')
+    tile_id = current_granule['metadata']['tile_id']
+
     query = {
         "bool": {
+            "must": [
+                {
+                    "term": {
+                        "metadata.tile_id.keyword": tile_id
+                    }
+                }
+            ],
             "should": [],
             "minimum_should_match": 1,
         }
     }
-
-    input_id = current_granule['metadata'].get('input_granule_id', '')
 
     if input_id.endswith('-state-config'):
         if input_id.endswith('-expired-state-config'):
@@ -109,32 +117,42 @@ def dswx_s1_filter(product_id):
             },
         ])
 
-    tile_id = current_granule['metadata']['tile_id']
     sample_acquisition_ts = current_granule['metadata']['Files'][0]['acquisition_ts']
     sample_acquisition_ts = parse(sample_acquisition_ts)
 
     acq_window_start = sample_acquisition_ts - timedelta(minutes=2)
     acq_window_end = sample_acquisition_ts + timedelta(minutes=2)
 
-    query['bool']['should'].append({
-        "bool": {
-            "must": [
-                {
-                    "term": {
-                        "metadata.tile_id.keyword": tile_id
-                    }
-                },
-                {
-                    "range": {
-                        "metadata.Files.acquisition_ts": {
-                            "gte": acq_window_start.isoformat() + 'Z',
-                            "lte": acq_window_end.isoformat() + 'Z'
-                        }
-                    }
+    # query['bool']['should'].append({
+    #     "bool": {
+    #         "must": [
+    #             {
+    #                 "term": {
+    #                     "metadata.tile_id.keyword": tile_id
+    #                 }
+    #             },
+    #             {
+    #                 "range": {
+    #                     "metadata.Files.acquisition_ts": {
+    #                         "gte": acq_window_start.isoformat() + 'Z',
+    #                         "lte": acq_window_end.isoformat() + 'Z'
+    #                     }
+    #                 }
+    #             }
+    #         ]
+    #     }
+    # })
+
+    query['bool']['should'].append(
+        {
+            "range": {
+                "metadata.Files.acquisition_ts": {
+                    "gte": acq_window_start.isoformat() + 'Z',
+                    "lte": acq_window_end.isoformat() + 'Z'
                 }
-            ]
+            }
         }
-    })
+    )
 
     results = list(pit_scan(
         es.es,
