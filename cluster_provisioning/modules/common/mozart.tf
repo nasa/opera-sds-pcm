@@ -484,7 +484,9 @@ resource "aws_instance" "mozart" {
         # them into Verdi worker celery configs (broker auth + OS http_auth).
         # Format of ~/.netrc-os: "default login <user> password <pwd>"
         echo OS_USER: $(awk 'NR==1{print $3; exit}' ~/.netrc-os) >> ~/.sds/config
-        echo OS_PASSWORD: $(awk 'NR==1{print $5; exit}' ~/.netrc-os) >> ~/.sds/config
+        # The password is generated at first boot and can start with a digit
+        # or be all digits, so write it as a single-quoted YAML string.
+        echo "OS_PASSWORD: '$(awk 'NR==1{print $5; exit}' ~/.netrc-os | sed "s/'/''/g")'" >> ~/.sds/config
         echo >> ~/.sds/config
       fi
     EOT
@@ -758,6 +760,14 @@ resource "aws_instance" "mozart" {
         done
       }
       reinstall_hysds_compat
+
+      # Quote the OpenSearch password in the HySDS logstash indexer templates
+      # before sds update renders them. Logstash rejects an unquoted value that
+      # starts with a digit; the indexer then restarts in a loop and the job,
+      # task, worker and event status indices are never created.
+      sed -i -E 's/password => \{\{ *OS_PASSWORD *\}\}/password => "{{ OS_PASSWORD }}"/' \
+        ~/mozart/ops/hysds/configs/logstash/indexer.conf.mozart \
+        ~/mozart/ops/hysds/configs/logstash/indexer.conf.metrics
 
       # Pre-stage the OpenSearch ISM policy file in ~/.sds/files/ so that the
       # sdscli internal `install_es_policy` fab task (invoked by `sds -d update`
