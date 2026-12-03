@@ -1,4 +1,4 @@
-ARG BASE=ghcr.io/opera-adt/disp-s1:0.5.14
+ARG BASE=ghcr.io/opera-adt/disp-s1:0.5.18
 
 # The base image is amd64-only. The "update" env is created for linux-64 in a
 # stage that runs on the build host's own platform and is then only copied into

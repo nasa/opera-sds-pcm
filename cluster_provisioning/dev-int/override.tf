@@ -121,18 +121,18 @@ variable "pge_releases" {
     "dswx_hls" = "1.0.4"
     "cslc_s1"  = "2.1.4"
     "rtc_s1"   = "2.1.5"
-    "dswx_s1"  = "3.0.4"
-    "disp_s1"  = "3.0.11"
+    "dswx_s1"  = "3.0.5"
+    "disp_s1"  = "3.0.14"
     "dswx_ni"  = "4.0.0"
-    "tropo"    = "3.0.0-er.3.0-tropo"
     "dist_s1"  = "6.0.3"
-    "disp_ni"  = "6.0.0-rc.1.0"
+    "tropo"    = "3.0.0-rc.1.0-tropo"
+    "disp_ni"  = "6.0.0-rc.1.1"
     "cal_disp" = "7.0.0-er.2.0"
   }
 }
 
 variable "hysds_release" {
-  default = "v6.4.6"
+  default = "v6.4.7"
 }
 
 variable "lambda_package_release" {
