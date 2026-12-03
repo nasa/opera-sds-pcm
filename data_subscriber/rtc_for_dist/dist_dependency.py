@@ -7,7 +7,7 @@ from data_subscriber.dist_s1_utils import (previous_product_download_batches_fro
 from data_subscriber.es_conn_util import get_document_count, get_document_timestamp_min_max
 from dist_s1.forward_state_config_dao import fix_batch_id
 from opera_commons.es_connection import get_grq_es, get_mozart_es
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 # batch_id looks like this: 32UPD_4_S1A_302; download_batch_id looks like this: p32UPD_4_S1A_a302
 
