@@ -537,7 +537,8 @@ resource "aws_instance" "mozart" {
       export PATH=$HOME/conda/bin:$PATH;
       conda-unpack;
       echo installing gdal for manual execution of daac_data_subscriber.py ;
-      conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" gdal poppler --yes --quiet ;
+      conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" gdal --yes --quiet ;
+      conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" poppler --yes --quiet ;
 
       rm -rf hysds-conda_env-${var.hysds_release}.tar.gz
       '
@@ -554,7 +555,10 @@ resource "aws_instance" "mozart" {
         echo installing gdal for manual execution of daac_data_subscriber.py
         # Hold conda at its installed version or newer: left free, the solver may
         # pick an older conda and drop packages the HySDS venvs import from here.
-        conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" gdal poppler --yes --quiet
+        # gdal and poppler go in one at a time: asked for together they can be
+        # unsolvable against the environment even when each installs on its own.
+        conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" gdal --yes --quiet
+        conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" poppler --yes --quiet
 
         rm -rf hysds-conda_env-${var.hysds_release}${local.mozart_arch_suffix}.tar.gz
 
