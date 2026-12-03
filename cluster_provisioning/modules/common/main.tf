@@ -84,6 +84,7 @@ locals {
   podaac_aws_account_ids = var.podaac_aws_account_ids
 
   ami_versions          = length(var.ami_versions) != 0 ? var.ami_versions : var.default_ami_versions # tflint-ignore: terraform_unused_declarations
+  ami_names             = { for role, key in { mozart = "mozart", metrics = "metrics", grq = "grq", factotum = "factotum", verdi = "autoscale" } : role => replace(replace(var.ami_name_pattern, "{role}", role), "{version}", local.ami_versions[key]) }
   default_verdi_ssm_arn = "arn:aws:ssm:${var.region}:${var.ssm_account_id}:parameter/iems/pcm/verdi/${local.ami_versions["autoscale"]}"
   verdi_ssm_arn         = var.use_cluster_verdi_ssm == true ? "resolve:ssm:arn:aws:ssm:${var.region}:${var.aws_account_id}:parameter/iems/pcm/verdi/${var.project}-${var.venue}-${local.counter}/${local.ami_versions["autoscale"]}" : "resolve:ssm:${local.default_verdi_ssm_arn}"
   es_cluster_mode       = var.grq_aws_es == false ? var.es_cluster_mode : false
@@ -766,7 +767,7 @@ data "aws_ami" "mozart_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project mozart ${local.ami_versions["mozart"]} *"]
+    values = [local.ami_names["mozart"]]
     # values = ["OL8 All-project mozart v4.24 - 230919"]  # elasticsearch
     # values = ["OL8 All-project mozart v5.3 - 231026"]  # opensearch
   }
@@ -784,7 +785,7 @@ data "aws_ami" "metrics_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project metrics ${local.ami_versions["metrics"]} *"]
+    values = [local.ami_names["metrics"]]
     # values = ["OL8 All-project metrics v4.16 - 230829"]  # elasticsearch
     # values = ["OL8 All-project metrics v5.3 - 231027"]  # opensearch
   }
@@ -802,7 +803,7 @@ data "aws_ami" "grq_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project grq ${local.ami_versions["grq"]} *"]
+    values = [local.ami_names["grq"]]
     # values = ["OL8 All-project grq v4.17 - 230829"]  # elasticsearch
     # values = ["OL8 All-project grq v5.2 - 231027"]  # opensearch
   }
@@ -820,7 +821,7 @@ data "aws_ami" "factotum_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project factotum ${local.ami_versions["factotum"]} *"]
+    values = [local.ami_names["factotum"]]
     # values = ["OL8 All-project factotum v4.16 - 230816"]  # elasticsearch
     # values = ["OL8 All-project factotum v5.3 - 231025"]  # opensearch
   }
@@ -838,8 +839,15 @@ data "aws_ami" "autoscale_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project verdi ${local.ami_versions["autoscale"]} *"]
+    values = [local.ami_names["verdi"]]
     # values = ["OL8 All-project verdi v4.16 patchdate - 230816"]  # elasticsearch
     # values = ["OL8 All-project verdi v5.3 patchdate - 231027"]  # opensearch
+  }
+
+  # Worker pools run x86_64. The 6.20 verdi line publishes both architectures
+  # under one version, so the name filter alone would pick whichever is newer.
+  filter {
+    name   = "architecture"
+    values = ["x86_64"]
   }
 }

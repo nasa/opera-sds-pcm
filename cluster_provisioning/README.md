@@ -79,7 +79,9 @@ The CPU architecture of mozart, metrics, grq and factotum follows their `instanc
 (`modules/common/arch.tf`). A Graviton type (e.g. `r7g.4xlarge`) makes the host arm64; an x86 type
 (e.g. `r6i.4xlarge`) makes it x86_64. From that, terraform picks:
 
-- the `OL8 All-project <role> <ami_version>` AMI built for that architecture, and
+- the newest AMI of that architecture whose name matches `ami_name_pattern` (default
+  `OL8 IEMS {role} {version} *`, with the versions from `default_ami_versions`, currently the
+  `v6.20.d` line), and
 - the HySDS bundles for that architecture (`hysds-*-<hysds_release>-arm64.tar.gz` on Graviton, the
   unsuffixed names on x86_64), which must exist in the artifact repository.
 
