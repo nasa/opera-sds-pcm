@@ -176,9 +176,20 @@ resource "aws_volume_attachment" "volume_attachment" {
       "  docker load -i opera_pge-dswx_hls-${var.pge_releases["dswx_hls"]}.tar.gz",
 
       "docker tag hysds/verdi:${var.verdi_release} hysds/verdi:latest",
-      "/etc/systemd/system/start-verdi.d/start-verdi.sh",
+      # Start verdi once with the script the AMI's start-verdi.service runs.
+      # The 6.20 AMI line keeps it in the verdi venv; older lines keep it
+      # under /etc/systemd/system/start-verdi.d.
+      "START_VERDI=",
+      "for f in /etc/systemd/system/start-verdi.d/start-verdi.sh /home/ops/verdi/bin/start-verdi.sh; do if [ -x $f ]; then START_VERDI=$f; break; fi; done",
+      "test -n \"$START_VERDI\"",
+      "$START_VERDI",
       "docker stop $(docker ps -a -q)",
       "docker rm $(docker ps -a -q)",
+      # Record where the images landed: they must be on the attached volume,
+      # which is the one that gets snapshotted.
+      "docker images",
+      "lsblk",
+      "df -h",
       "echo 'SUCCESS: EBS Snapshot was created' > /tmp/result.txt"
     ]
   }
