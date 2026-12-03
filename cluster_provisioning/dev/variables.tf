@@ -17,7 +17,7 @@ variable "artifactory_mirror_url" {
 }
 
 variable "hysds_release" {
-  default = "v6.4.7"
+  default = "v6.4.9"
 }
 
 variable "pcm_repo" {

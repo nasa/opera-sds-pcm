@@ -2,7 +2,7 @@
 # testing, PST processing, and operations.ß
 
 variable "hysds_release" {
-  default = "v6.4.7"
+  default = "v6.4.9"
 }
 
 variable "lambda_package_release" {
