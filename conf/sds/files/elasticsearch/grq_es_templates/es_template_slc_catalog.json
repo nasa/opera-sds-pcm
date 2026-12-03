@@ -8,7 +8,7 @@
         "number_of_shards": 1,
         "number_of_replicas": 1
       },
-      "index.lifecycle.name": "opera_grq_ilm_policy",
+      "index.lifecycle.name": "opera_grq_ilm_policy"
     },
     "mappings": {
       "properties": {
