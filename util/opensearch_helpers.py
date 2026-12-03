@@ -32,7 +32,9 @@ def pit_scan(
     if 'pit' in query:
         logger.warning('pit field already in query')
 
-    if 'sort' not in query:
+    # search_after pages on the sort values of the last hit, and a hit only has
+    # them when the search sorts. A missing or empty sort gets the default.
+    if not query.get('sort'):
         query['sort'] = {'@timestamp': {'order': 'asc'}}
 
     query['pit'] = {
