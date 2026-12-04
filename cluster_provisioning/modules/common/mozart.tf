@@ -908,8 +908,15 @@ resource "aws_instance" "mozart" {
       # Stage the verdi primer, registry and logstash images in every architecture
       # the mozart bundle ships (x86_64 names unsuffixed, Graviton ones "-arm64"),
       # so each host loads its own: the control plane may be Graviton while the
-      # workers are x86_64. The x86_64 images must exist whatever mozart runs on.
-      for img in hysds-verdi-${var.hysds_release}.tar.gz docker-registry-2.tar.gz logstash-oss-7.16.3.tar.gz; do
+      # workers are x86_64. The x86_64 images must exist whatever mozart runs on,
+      # and a Graviton control plane also needs the registry and logstash images
+      # its own hosts load. aws s3 sync skips a missing file without an error, so
+      # check for them here.
+      required_images="hysds-verdi-${var.hysds_release}.tar.gz docker-registry-2.tar.gz logstash-oss-7.16.3.tar.gz"
+      if [ "${local.mozart_arch}" = "arm64" ]; then
+        required_images="$required_images docker-registry-2-arm64.tar.gz logstash-oss-7.16.3-arm64.tar.gz"
+      fi
+      for img in $required_images; do
         if [ ! -f "$img" ]; then
           echo "$img is missing from ~/mozart/pkgs"
           exit 1
