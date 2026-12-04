@@ -52,8 +52,7 @@
         "jobs_accountability_catalog-*", "k_cslc_catalog-*",
         "rtc_catalog-*", "rtc_for_dist_catalog-*",
         "slc_catalog-*", "slc_spatial_catalog-*",
-        "grq_*", "-grq_*_dist_s1-fwd-state-config",
-        "-grq_*_dist_s1-state-config"
+        "grq_*-20*"
       ],
       "priority": 100
     }
