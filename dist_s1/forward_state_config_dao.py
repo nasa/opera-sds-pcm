@@ -203,8 +203,8 @@ def query_evaluateable_state_configs() -> list[dict]:
         }
     }
 
-    results = list(helpers.scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body,
-                                size=1_000, clear_scroll=True, scroll="2m"))
+    results = list(pit_scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body,
+                            size=1_000, keep_alive="2m"))
     return [hit["_source"] for hit in results]
 
 
