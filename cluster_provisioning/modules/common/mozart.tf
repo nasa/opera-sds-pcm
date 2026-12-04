@@ -645,12 +645,16 @@ resource "aws_instance" "mozart" {
       if [ "${var.grq_aws_es}" = true ]; then
         cp -f ~/.sds/files/supervisord.conf.grq.aws_es ~/.sds/files/supervisord.conf.grq
       fi
-      # r7g.4xlarge is the Graviton counterpart of r6i.4xlarge (16 vCPU, 128 GiB)
-      case "${var.factotum["instance_type"]}" in
-        r6i.4xlarge|r7g.4xlarge)
+      # The factotum supervisord profile follows the "supervisord_profile" key of
+      # the factotum variable when a venue sets it (small_instance, large_instance
+      # or default), else the instance type. r7g.4xlarge is the Graviton
+      # counterpart of r6i.4xlarge (16 vCPU, 128 GiB). Anything unmatched keeps the
+      # default supervisord.conf.factotum.
+      case "${lookup(var.factotum, "supervisord_profile", var.factotum["instance_type"])}" in
+        small_instance|r6i.4xlarge|r7g.4xlarge)
           cp -f ~/.sds/files/supervisord.conf.factotum.small_instance ~/.sds/files/supervisord.conf.factotum
           ;;
-        r5.8xlarge)
+        large_instance|r5.8xlarge)
           cp -f ~/.sds/files/supervisord.conf.factotum.large_instance ~/.sds/files/supervisord.conf.factotum
           ;;
       esac

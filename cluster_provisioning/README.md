@@ -89,3 +89,8 @@ All four hosts must share one architecture; `terraform plan` fails otherwise. Wo
 affected: they keep their own instance types and AMI, and mozart stages the verdi, registry and
 logstash images in both architectures to the code bucket. To move a venue back to x86_64, set the
 four `instance_type` values to x86 types (e.g. `r7g.4xlarge` -> `r6i.4xlarge`) and redeploy.
+
+The factotum supervisord profile is also chosen from the instance type (`r6i.4xlarge` and
+`r7g.4xlarge` get `supervisord.conf.factotum.small_instance`, `r5.8xlarge` gets `.large_instance`,
+anything else the default file). A venue can pin it instead with a `supervisord_profile` key in its
+`factotum` variable: `small_instance`, `large_instance` or `default`.

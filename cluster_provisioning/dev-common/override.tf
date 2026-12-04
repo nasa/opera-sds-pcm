@@ -181,12 +181,15 @@ variable "factotum" {
   default = {
     name          = "factotum"
     instance_type = "r7g.4xlarge"
-    root_dev_size = 750
-    data          = "/data"
-    data_dev      = "/dev/xvdb"
-    data_dev_size = 400
-    private_ip    = ""
-    publicc_ip    = ""
+    # This venue runs the default supervisord.conf.factotum. Without this key
+    # the r7g.4xlarge type would select the small-instance profile.
+    supervisord_profile = "default"
+    root_dev_size       = 750
+    data                = "/data"
+    data_dev            = "/dev/xvdb"
+    data_dev_size       = 400
+    private_ip          = ""
+    publicc_ip          = ""
   }
 }
 
