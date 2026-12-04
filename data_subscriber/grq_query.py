@@ -41,7 +41,7 @@ async def async_query_grq(args, index_pattern, settings, timerange: DateTimeRang
 
     granules = [
         _grq_doc_to_granule(doc, args.collection)
-        for doc in pit_scan(es_conn, index_pattern, query, size=1_000, keep_alive="2m")
+        for doc in pit_scan(es_conn, index=index_pattern, query=query, size=1_000, keep_alive="2m")
         if not _is_cache_doc(doc)
     ]
 
