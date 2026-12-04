@@ -761,7 +761,7 @@ resource "aws_instance" "mozart" {
       # jinja2.exceptions.TemplateNotFound. The .tmpl has no Jinja variables
       # so we just cp it as the rendered file.
       mkdir -p ~/.sds/files
-      cp ~/mozart/ops/opera-pcm/conf/sds/files/opensearch_ism_policy_mozart.json.tmpl \
+      cp ~/mozart/ops/opera-pcm/conf/sds/files/opensearch/os_ism_policy_mozart.json \
          ~/.sds/files/opensearch_ism_policy_mozart.json
 
       # Wait for OpenSearch security plugin to finish bootstrapping on EACH cluster
@@ -806,7 +806,7 @@ resource "aws_instance" "mozart" {
         sds -d update factotum -f -c
       fi
 
-      # Install mozart ISM policy via direct REST PUT against OpenSearch instead of
+      # Install mozart ISM policies via direct REST PUT against OpenSearch instead of
       # the historical `fab -R mozart update_ilm_policy_mozart` task. NISAR pattern,
       # see nisar-pcm/cluster_provisioning/modules/common/main.tf:1888-1896.
       #
@@ -817,16 +817,20 @@ resource "aws_instance" "mozart" {
       # Result: ModuleNotFoundError: No module named 'celeryconfig'.
       #
       # Doing the PUT directly with curl --netrc-file ~/.netrc-os bypasses Python
-      # entirely. The .tmpl source has no Jinja variables so we PUT it as-is.
+      # entirely.
       if [ "${local.es_cluster_mode}" = true ]; then
         MOZART_OS_URL="${local.grq_es_url}"
       else
         MOZART_OS_URL="https://${aws_instance.mozart.private_ip}:9200"
       fi
       curl -k --netrc-file ~/.netrc-os \
-        -XPUT "$MOZART_OS_URL/_plugins/_ism/policies/ilm_policy_mozart?pretty" \
+        -XPUT "$MOZART_OS_URL/_plugins/_ism/policies/opera_mozart_ism_policy?pretty" \
         -H 'Content-Type: application/json' \
-        -d@$HOME/mozart/ops/opera-pcm/conf/sds/files/opensearch_ism_policy_mozart.json.tmpl
+        -d@$HOME/mozart/ops/opera-pcm/conf/sds/files/opensearch/os_ism_policy_mozart.json
+      curl -k --netrc-file ~/.netrc-os \
+        -XPUT "$MOZART_OS_URL/_plugins/_ism/policies/opera_mozart_jobs_ism_policy?pretty" \
+        -H 'Content-Type: application/json' \
+        -d@$HOME/mozart/ops/opera-pcm/conf/sds/files/opensearch/os_ism_policy_mozart_jobs.json
 
       # Safety net: sds -d update may have reinstalled hysds in default (strict)
       # mode -- redo the compat reinstall so subsequent fab tasks (update_grq_es,
@@ -1006,8 +1010,8 @@ resource "aws_instance" "mozart" {
         # Two policies share the one repository so the combined cluster can hold its product and
         # catalog data to a different retention than its job and log data. They are staggered a
         # half hour apart to keep them off the same minute.
-        ~/mozart/bin/snapshot_es_data.py --engine $GRQ_ES_ENGINE --es-url ${local.grq_es_url} create-lifecycle --repository snapshot-repo --policy-id hourly-snapshot-grq --snapshot common-cluster-grq-backup --index-pattern "*,-.*,-jobs_accountability_catalog*,-*_status-*,-user_rules-*,-job_specs,-hysds_ios-*,-containers,-logstash-*,-sdswatch-*,-mozart-logs-*,-factotum-logs-*,-grq-logs-*" --schedule="0 * * * *" --no-deletion
-        ~/mozart/bin/snapshot_es_data.py --engine $GRQ_ES_ENGINE --es-url ${local.grq_es_url} create-lifecycle --repository snapshot-repo --policy-id hourly-snapshot-mozart-metrics --snapshot common-cluster-mozart-metrics-backup --index-pattern "*_status-*,user_rules-*,job_specs,hysds_ios-*,containers,logstash-*,sdswatch-*,mozart-logs-*,factotum-logs-*,grq-logs-*" --schedule="30 * * * *"
+        ~/mozart/bin/snapshot_es_data.py --engine $GRQ_ES_ENGINE --es-url ${local.grq_es_url} create-lifecycle --repository snapshot-repo --policy-id hourly-snapshot-grq --snapshot common-cluster-grq-backup --index-pattern "*,-.*,-jobs_accountability_catalog*,-*_status-*,-user_rules-*,-job_specs,-hysds_ios-*,-containers,-logstash-*,-sdswatch-*,-mozart-logs-*,-factotum-logs-*,-grq-logs-*,-top_queries-*" --schedule="0 * * * *" --no-deletion
+        ~/mozart/bin/snapshot_es_data.py --engine $GRQ_ES_ENGINE --es-url ${local.grq_es_url} create-lifecycle --repository snapshot-repo --policy-id hourly-snapshot-mozart-metrics --snapshot common-cluster-mozart-metrics-backup --index-pattern "*_status-*,user_rules-*,job_specs,hysds_ios-*,containers,logstash-*,sdswatch-*,mozart-logs-*,factotum-logs-*,grq-logs-*,job_failed,top_queries-*" --schedule="30 */2 * * *"
       fi
     EOT
     ]

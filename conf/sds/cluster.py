@@ -350,7 +350,6 @@ def update_mozart_index_templates_with_pipeline():
             "-H 'Content-Type: application/json' -d @-"
         )
 
-
 @roles("grq")
 def update_grq_es():
     context = get_context()
@@ -445,6 +444,8 @@ def create_index_templates_grq():
         ("es_template_dswx_ni_state_config.json",        "dswx_ni_state_config_template"),
         ("es_template_dswx_s1_state_config.json",        "dswx_s1_state_config_template"),
         ("es_template_cmr_cache_catalog.json",           "cmr_cache_catalog_template"),
+        ("es_template_low_volume.json",                  "low_volume_template"),
+        ("es_template_dist_s1.json",                     "dist_s1_template"),
     ]:
         copy(
             f"~/.sds/files/elasticsearch/grq_es_templates/{file}",
@@ -481,6 +482,8 @@ def create_os_index_templates_grq():
         ("os_template_dswx_ni_state_config.json",        "dswx_ni_state_config_template"),
         ("os_template_dswx_s1_state_config.json",        "dswx_s1_state_config_template"),
         ("os_template_cmr_cache_catalog.json",           "cmr_cache_catalog_template"),
+        ("os_template_low_volume.json",                  "low_volume_template"),
+        ("os_template_dist_s1.json",                     "dist_s1_template"),
     ]:
         copy(
             f"~/.sds/files/opensearch/grq_os_templates/{file}",
