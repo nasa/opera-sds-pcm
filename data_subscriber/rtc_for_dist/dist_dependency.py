@@ -202,6 +202,7 @@ class DistDependency:
         # only the immediate previous batch is an acceptable prior.
         # historical mode looks past its own skipped batches, which never produce a product.
         # forward mode never looks past: it waits on the immediate previous batch.
+        walked_batch_ids = [download_batch_id]
         for prev_product_download_batch_id in prev_product_download_batch_ids:
             self.logger.info(f"Searching for previous tile product: {prev_product_download_batch_id} in GRQ products")
             previous_tile_product = self.find_existing_product(prev_product_download_batch_id)
@@ -212,7 +213,16 @@ class DistDependency:
                 )
             if self.proc_mode == "historical" and self.was_skipped_historical(prev_product_download_batch_id):
                 self.logger.info(f"Previous batch was skipped in historical mode. Checking the next older batch. {prev_product_download_batch_id=}")
+                walked_batch_ids.append(prev_product_download_batch_id)
                 continue
+            if (self.proc_mode == "historical"
+                    and self.chain_contains_start(walked_batch_ids)
+                    and self.find_active_job(prev_product_download_batch_id) is None):
+                self.logger.info(f"Historical chain starts after {prev_product_download_batch_id=}. No previous product expected.")
+                return (
+                    None,  # latest_hit
+                    None  # prev_product_download_batch_id
+                )
             self.logger.error(f"Immediate previous DIST_S1 product not found: {prev_product_download_batch_id=}")
             return (
                 None,  # latest_hit
@@ -265,6 +275,23 @@ class DistDependency:
                         "must": [
                             {"term": {"metadata.batch_id": fix_batch_id(download_batch_id)}},
                             {"term": {"metadata.was_skipped": True}},
+                        ]
+                    }
+                },
+                "_source": False,
+            }
+        )["hits"]["hits"]
+        return bool(results)
+
+    def chain_contains_start(self, download_batch_ids):
+        results = self.grq_es.search(
+            index=HISTORICAL_STATE_CONFIG_INDEX_PATTERN,
+            body={
+                "query": {
+                    "bool": {
+                        "must": [
+                            {"terms": {"metadata.batch_id": [fix_batch_id(b) for b in download_batch_ids]}},
+                            {"term": {"metadata.is_first_in_chain": True}},
                         ]
                     }
                 },
