@@ -161,6 +161,7 @@ fi
 REGISTRY="2"
 VERDI="${var.hysds_release}"
 LOGSTASH="7.16.3"
+VERDI_AMI="${local.ami_versions["autoscale"]}"
 
 # Use AWS_PROFILE if set, otherwise use default credentials
 AWS_CMD="aws"
@@ -174,11 +175,13 @@ SNAPSHOT_ID=$($${AWS_CMD} ec2 describe-snapshots \
     --filters "Name=tag:Registry,Values=$REGISTRY" \
               "Name=tag:Verdi,Values=$VERDI" \
               "Name=tag:Logstash,Values=$LOGSTASH" \
+              "Name=tag:VerdiAmi,Values=$VERDI_AMI" \
     --query "Snapshots[0].SnapshotId" \
     --output text 2>/dev/null || echo "None")
 
 if [ -z "$SNAPSHOT_ID" ] || [ "$SNAPSHOT_ID" = "None" ]; then
-    echo "EBS Snapshot does not exist with specified tags"
+    echo "No EBS snapshot is tagged Verdi=$VERDI, Registry=$REGISTRY, Logstash=$LOGSTASH, VerdiAmi=$VERDI_AMI."
+    echo "Bake one for this HySDS release on the $VERDI_AMI verdi AMI with the ebs-snapshot root."
     exit 1
 else
     echo "EBS Snapshot Exists (ID: $SNAPSHOT_ID)"
@@ -739,6 +742,11 @@ resource "aws_lambda_event_source_mapping" "kinesis_event_source_mapping" {
   starting_position = "TRIM_HORIZON"
 }
 
+# The snapshot holds the Docker data directory the workers start from, and its
+# layout follows the verdi AMI it was baked on: a snapshot from another AMI line
+# can leave the workers unable to start verdi. So besides the release tags, the
+# snapshot must be tagged with the verdi AMI version the workers launch from.
+# With no match the plan fails here.
 data "aws_ebs_snapshot" "docker_verdi_registry" {
   most_recent = true
 
@@ -753,6 +761,10 @@ data "aws_ebs_snapshot" "docker_verdi_registry" {
   filter {
     name   = "tag:Logstash"
     values = ["7.16.3"]
+  }
+  filter {
+    name   = "tag:VerdiAmi"
+    values = [local.ami_versions["autoscale"]]
   }
 }
 

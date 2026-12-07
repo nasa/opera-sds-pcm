@@ -218,6 +218,9 @@ resource "aws_ebs_snapshot" "verdi_docker_snapshot" {
     Verdi    = var.verdi_release
     Registry = var.registry_release
     Logstash = var.logstash_release
+    # the verdi AMI line the volume was baked on; the cluster's snapshot lookup
+    # matches it against the verdi AMI version its workers launch from
+    VerdiAmi = var.verdi_ami_version
   }
   #This is very important, as it tells terraform to not mess with tags
   lifecycle {

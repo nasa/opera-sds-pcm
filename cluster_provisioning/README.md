@@ -94,3 +94,11 @@ The factotum supervisord profile is also chosen from the instance type (`r6i.4xl
 `r7g.4xlarge` get `supervisord.conf.factotum.small_instance`, `r5.8xlarge` gets `.large_instance`,
 anything else the default file). A venue can pin it instead with a `supervisord_profile` key in its
 `factotum` variable: `small_instance`, `large_instance` or `default`.
+
+## Verdi registry snapshot
+Worker launch templates attach the newest EBS snapshot tagged with the HySDS release (`Verdi`), `Registry`,
+`Logstash` and the verdi AMI version the workers launch from (`VerdiAmi`, the `autoscale` entry of the AMI
+versions). The `ebs-snapshot` root bakes and tags it. A snapshot baked on another verdi AMI line is not used:
+`terraform plan` fails when there is no match, so bake a snapshot for the HySDS release on the verdi AMI line
+being deployed. To reuse an existing snapshot that is known to work with a verdi AMI version, add a `VerdiAmi`
+tag with that version to it.
