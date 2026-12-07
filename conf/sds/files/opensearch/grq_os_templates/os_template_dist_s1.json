@@ -1,5 +1,5 @@
 {
-  "priority": 7,
+  "priority": 8,
   "index_patterns": [
     "grq_*_l3_dist_s1-*"
   ],
