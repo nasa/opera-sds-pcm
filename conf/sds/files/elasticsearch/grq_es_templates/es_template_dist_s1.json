@@ -1,5 +1,5 @@
 {
-  "priority": 7,
+  "priority": 9,
   "index_patterns": [
     "grq_*_l3_dist_s1-*"
   ],
@@ -21,8 +21,7 @@
             "tokenizer": "keyword"
           }
         }
-      },
-      "default_pipeline": "dataset_pipeline"
+      }
     },
     "mappings": {
       "dynamic_templates": [
