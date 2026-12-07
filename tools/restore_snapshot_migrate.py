@@ -415,69 +415,6 @@ class TemplateLoader:
 class SnapshotMigrator:
     """Handles snapshot restoration and migration."""
 
-    # # Painless script to remove duplicate context field
-    # CONTEXT_REMOVAL_SCRIPT = """
-    #     if (ctx._source.containsKey('context') &&
-    #         ctx._source.containsKey('job') &&
-    #         ctx._source.job instanceof Map &&
-    #         ctx._source.job.containsKey('context')) {
-    #         ctx._source.remove('context');
-    #     } else {
-    #         ctx.op = 'noop';
-    #     }
-    # """
-    #
-    # # Painless script to remove accountability from l1_rslc_metadata (gcov_gslc state-configs)
-    # GCOV_GSLC_TRANSFORM_SCRIPT = """
-    #     if (ctx._source.containsKey('metadata') &&
-    #         ctx._source.metadata instanceof Map &&
-    #         ctx._source.metadata.containsKey('l1_rslc_metadata') &&
-    #         ctx._source.metadata.l1_rslc_metadata instanceof Map &&
-    #         ctx._source.metadata.l1_rslc_metadata.containsKey('accountability')) {
-    #         ctx._source.metadata.l1_rslc_metadata.remove('accountability');
-    #     } else {
-    #         ctx.op = 'noop';
-    #     }
-    # """
-    #
-    # # Painless script to remove accountability from reference and secondary (network_pair state-configs)
-    # NETWORK_PAIR_TRANSFORM_SCRIPT = """
-    #     boolean modified = false;
-    #     if (ctx._source.containsKey('metadata') && ctx._source.metadata instanceof Map) {
-    #         if (ctx._source.metadata.containsKey('reference') &&
-    #             ctx._source.metadata.reference instanceof Map &&
-    #             ctx._source.metadata.reference.containsKey('accountability')) {
-    #             ctx._source.metadata.reference.remove('accountability');
-    #             modified = true;
-    #         }
-    #         if (ctx._source.metadata.containsKey('secondary') &&
-    #             ctx._source.metadata.secondary instanceof Map &&
-    #             ctx._source.metadata.secondary.containsKey('accountability')) {
-    #             ctx._source.metadata.secondary.remove('accountability');
-    #             modified = true;
-    #         }
-    #     }
-    #     if (!modified) {
-    #         ctx.op = 'noop';
-    #     }
-    # """
-    #
-    # # gcov_gslc state-config variants that need accountability removal from l1_rslc_metadata
-    # GCOV_GSLC_STATE_CONFIGS = [
-    #     "gcov_gslc-state-config",
-    #     "gcov_gslc-expired-state-config",
-    #     "gcov_gslc-urgent_response_state-config",
-    #     "gcov_gslc-urgent_response_expired-state-config",
-    # ]
-    #
-    # # network_pair state-config variants that need accountability removal from reference/secondary
-    # NETWORK_PAIR_STATE_CONFIGS = [
-    #     "network_pair-state-config",
-    #     "network_pair-expired-state-config",
-    #     "network_pair-urgent_response_state-config",
-    #     "network_pair-urgent_response_expired-state-config",
-    # ]
-
     # Async task polling: seconds between status checks, and how many
     # consecutive failed checks (~5 min) to tolerate before giving up.
     TASK_POLL_INTERVAL = 5
@@ -878,141 +815,6 @@ class SnapshotMigrator:
         return success_count, error_count
 
     # -------------------------------------------------------------------------
-    # Data Transforms
-    # -------------------------------------------------------------------------
-
-    # @staticmethod
-    # def needs_context_removal(name: str) -> bool:
-    #     """Check if index needs duplicate context field removal."""
-    #     return name.startswith("job_status") or name == "job_failed"
-    #
-    # def needs_gcov_gslc_transform(self, name: str) -> bool:
-    #     """Check if index is a gcov_gslc state-config needing accountability removal."""
-    #     return any(sc in name for sc in self.GCOV_GSLC_STATE_CONFIGS)
-    #
-    # def needs_network_pair_transform(self, name: str) -> bool:
-    #     """Check if index is a network_pair state-config needing accountability removal."""
-    #     return any(sc in name for sc in self.NETWORK_PAIR_STATE_CONFIGS)
-    #
-    # @staticmethod
-    # def needs_mapping_migration(name: str) -> bool:
-    #     """Check if index needs reindex to apply new mapping.
-    #
-    #     L0A_L_RRST indices need reindex because the template now has
-    #     'enabled: false' for the inputs field, which only takes effect
-    #     when the index is created with the new mapping.
-    #
-    #     State-config indices (grq_*state-config) need reindex because
-    #     the template now has 'enabled: false' for daac_download_urls,
-    #     l0b_beam_name_dict, and l1_rslc_metadata fields to prevent ES
-    #     mapping explosion. The bare "state-config" match (no leading
-    #     hyphen) also covers the urgent_response variants whose index
-    #     names end in "_state-config" (NSDS-5540/NSDS-5545).
-    #     """
-    #     name_lower = name.lower()
-    #     return "_l0a_l_rrst" in name_lower or "state-config" in name_lower
-    #
-    # @staticmethod
-    # def transform_remove_context(doc: Dict) -> Dict:
-    #     """Remove duplicate context field during reindex."""
-    #     source = doc.get("_source", {})
-    #     if "context" in source and "job" in source and "context" in source.get("job", {}):
-    #         del source["context"]
-    #     return doc
-    #
-    # @staticmethod
-    # def transform_gcov_gslc(doc: Dict) -> Dict:
-    #     """Remove accountability from l1_rslc_metadata during reindex."""
-    #     source = doc.get("_source", {})
-    #     metadata = source.get("metadata", {})
-    #     if isinstance(metadata, dict):
-    #         l1_rslc_met = metadata.get("l1_rslc_metadata", {})
-    #         if isinstance(l1_rslc_met, dict) and "accountability" in l1_rslc_met:
-    #             del l1_rslc_met["accountability"]
-    #     return doc
-    #
-    # @staticmethod
-    # def transform_network_pair(doc: Dict) -> Dict:
-    #     """Remove accountability from reference and secondary during reindex."""
-    #     source = doc.get("_source", {})
-    #     metadata = source.get("metadata", {})
-    #     if isinstance(metadata, dict):
-    #         for field in ("reference", "secondary"):
-    #             obj = metadata.get(field, {})
-    #             if isinstance(obj, dict) and "accountability" in obj:
-    #                 del obj["accountability"]
-    #     return doc
-    #
-    # def update_by_query_remove_context(self, name: str) -> bool:
-    #     """Remove duplicate context field via Painless script."""
-    #     if self.dry_run:
-    #         log_info(f"[DRY-RUN] Would remove context via update_by_query on {name}")
-    #         return True
-    #
-    #     log_info("Removing duplicate context via update_by_query...")
-    #     data = {
-    #         "script": {"source": self.CONTEXT_REMOVAL_SCRIPT, "lang": "painless"},
-    #         "query": {"match_all": {}}
-    #     }
-    #
-    #     result, error = http_request(
-    #         f"{self.es_url}/{name}/_update_by_query?conflicts=proceed&wait_for_completion=true&slices=auto&scroll_size=100&refresh=false",
-    #         method="POST", data=data, timeout=600
-    #     )
-    #     if error:
-    #         log_error(f"Failed to remove context from {name}: {error}")
-    #         return False
-    #
-    #     log_info(f"Updated {result.get('updated', 0)} documents, {result.get('noops', 0)} skipped")
-    #     return True
-    #
-    # def update_by_query_gcov_gslc(self, name: str) -> bool:
-    #     """Remove accountability from l1_rslc_metadata via Painless script."""
-    #     if self.dry_run:
-    #         log_info(f"[DRY-RUN] Would remove l1_rslc_metadata.accountability via update_by_query on {name}")
-    #         return True
-    #
-    #     log_info("Removing l1_rslc_metadata.accountability via update_by_query...")
-    #     data = {
-    #         "script": {"source": self.GCOV_GSLC_TRANSFORM_SCRIPT, "lang": "painless"},
-    #         "query": {"match_all": {}}
-    #     }
-    #
-    #     result, error = http_request(
-    #         f"{self.es_url}/{name}/_update_by_query?conflicts=proceed&wait_for_completion=true&slices=auto&scroll_size=100&refresh=false",
-    #         method="POST", data=data, timeout=600
-    #     )
-    #     if error:
-    #         log_error(f"Failed to transform gcov_gslc state-config {name}: {error}")
-    #         return False
-    #
-    #     log_info(f"Updated {result.get('updated', 0)} documents, {result.get('noops', 0)} skipped")
-    #     return True
-    #
-    # def update_by_query_network_pair(self, name: str) -> bool:
-    #     """Remove accountability from reference/secondary via Painless script."""
-    #     if self.dry_run:
-    #         log_info(f"[DRY-RUN] Would remove reference/secondary accountability via update_by_query on {name}")
-    #         return True
-    #
-    #     log_info("Removing reference/secondary accountability via update_by_query...")
-    #     data = {
-    #         "script": {"source": self.NETWORK_PAIR_TRANSFORM_SCRIPT, "lang": "painless"},
-    #         "query": {"match_all": {}}
-    #     }
-    #
-    #     result, error = http_request(
-    #         f"{self.es_url}/{name}/_update_by_query?conflicts=proceed&wait_for_completion=true&slices=auto&scroll_size=100&refresh=false",
-    #         method="POST", data=data, timeout=600
-    #     )
-    #     if error:
-    #         log_error(f"Failed to transform network_pair state-config {name}: {error}")
-    #         return False
-    #
-    #     log_info(f"Updated {result.get('updated', 0)} documents, {result.get('noops', 0)} skipped")
-    #     return True
-
-    # -------------------------------------------------------------------------
     # Index Processing
     # -------------------------------------------------------------------------
 
@@ -1039,30 +841,9 @@ class SnapshotMigrator:
         shards_match = self.keep_shards or (snapshot_shards == target_shards)
 
         # Build transform/migration description
-        transform_desc = []
-        # if needs_context:
-        #     transform_desc.append("context removal")
-        # if needs_gcov_gslc:
-        #     transform_desc.append("gcov_gslc accountability removal")
-        # if needs_network_pair:
-        #     transform_desc.append("network_pair accountability removal")
-        # if needs_mapping:
-        #     transform_desc.append("mapping migration (inputs disabled)")
-        #
-        # # Force MIGRATE if mapping migration needed (must reindex to apply new mapping)
-        # if needs_mapping:
-        #     reason = "mapping migration required"
-        #     if not shards_match:
-        #         reason = f"shard mismatch ({snapshot_shards} -> {target_shards}) + {reason}"
-        #     return RestoreOp.MIGRATE, reason
-        # elif not shards_match:
         if not shards_match:
             reason = f"shard mismatch ({snapshot_shards} -> {target_shards})"
-            if transform_desc:
-                reason += f" + {', '.join(transform_desc)}"
             return RestoreOp.MIGRATE, reason
-        # elif needs_transform:
-        #     return RestoreOp.DIRECT_UPDATE, f"{', '.join(transform_desc)} via update_by_query"
         else:
             return RestoreOp.DIRECT, f"shards match ({snapshot_shards})"
 
@@ -1117,17 +898,6 @@ class SnapshotMigrator:
                                    require_green=not self.single_node):
             return False
 
-        # Apply applicable transforms via update_by_query
-        # if self.needs_context_removal(name):
-        #     if not self.update_by_query_remove_context(name):
-        #         return False
-        # if self.needs_gcov_gslc_transform(name):
-        #     if not self.update_by_query_gcov_gslc(name):
-        #         return False
-        # if self.needs_network_pair_transform(name):
-        #     if not self.update_by_query_network_pair(name):
-        #         return False
-
         self.stats.direct += 1
         return True
 
@@ -1136,8 +906,6 @@ class SnapshotMigrator:
         name: str,
         create_target: bool = False,
         reindex: bool = False,
-        # transform: Optional[Callable] = None,
-        # use_template_mapping: bool = False,
     ) -> bool:
         """
         Unified temp-based restore flow:
@@ -1176,38 +944,24 @@ class SnapshotMigrator:
         # Step 3: Create target with new settings if needed
         if create_target:
             shards = self.templates.get_shards(name)
-            if False: #  use_template_mapping:
-                pass
-                # Let OpenSearch apply index templates for new mapping
-                # log_info("Using template mapping for new index")
-                # if not self.create_index(name, {}, shards):
-                #     self.delete_index(temp_name)
-                #     return False
+            # Use mappings from source index (skip fetch during dry run
+            # since the temp index doesn't actually exist)
+            if self.dry_run:
+                mappings = {}
             else:
-                # Use mappings from source index (skip fetch during dry run
-                # since the temp index doesn't actually exist)
-                if self.dry_run:
-                    mappings = {}
-                else:
-                    mappings = self.get_mappings(temp_name)
-                    if mappings is None:
-                        self.delete_index(temp_name)
-                        return False
-                if not self.create_index(name, mappings, shards):
+                mappings = self.get_mappings(temp_name)
+                if mappings is None:
                     self.delete_index(temp_name)
                     return False
+            if not self.create_index(name, mappings, shards):
+                self.delete_index(temp_name)
+                return False
 
         # Step 4: Reindex if needed
         if reindex:
-            if False:  # transform:
-                pass
-                # # Use scroll+bulk for indices needing document transformation
-                # log_info("Applying transform during reindex (scroll+bulk)")
-                # success_count, error_count = self.reindex(temp_name, name, transform)
-            else:
-                # Use native _reindex API for mapping-only migrations (more efficient)
-                log_info("Using native _reindex API (no transform needed)")
-                success_count, error_count = self.native_reindex(temp_name, name)
+            # Use native _reindex API for mapping-only migrations (more efficient)
+            log_info("Using native _reindex API (no transform needed)")
+            success_count, error_count = self.native_reindex(temp_name, name)
 
             # Check for excessive errors (> 10% failure rate)
             total = success_count + error_count
@@ -1229,33 +983,10 @@ class SnapshotMigrator:
 
     def _do_migrate(self, name: str) -> bool:
         """Full migration: restore to temp, create new index, reindex."""
-        # Build combined transform function for applicable transforms
-        # transforms = []
-        # if self.needs_context_removal(name):
-        #     transforms.append(self.transform_remove_context)
-        # if self.needs_gcov_gslc_transform(name):
-        #     transforms.append(self.transform_gcov_gslc)
-        # if self.needs_network_pair_transform(name):
-        #     transforms.append(self.transform_network_pair)
-        #
-        # def combined_transform(doc: Dict) -> Dict:
-        #     for t in transforms:
-        #         doc = t(doc)
-        #     return doc
-
-        # transform = combined_transform if transforms else None
-        # transform = None
-
-        # Use template mapping for indices that need new mapping applied
-        # use_template_mapping = self.needs_mapping_migration(name)
-        # use_template_mapping = False
-
         success = self._do_via_temp(
             name,
             create_target=True,
             reindex=True,
-            # transform=transform,
-            # use_template_mapping=use_template_mapping,
         )
         if success:
             self.stats.migrated += 1
