@@ -1,0 +1,13 @@
+{
+  "label": "DIST-S1. Forward mode. SC evaluator.",
+  "submission_type":"individual",
+  "allowed_accounts": [ "ops" ],
+  "params": [
+    {
+      "name": "batch_id",
+      "from": "submitter",
+      "placeholder": "e.g. --batch-id=29UQT_0_S1C_391",
+      "optional": true
+    }
+  ]
+}

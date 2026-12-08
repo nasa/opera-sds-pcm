@@ -1,11 +1,9 @@
 from datetime import datetime
 from enum import StrEnum
 
-from more_itertools import first
-
 from data_subscriber.dist_s1_utils import (previous_product_download_batches_from_rtc)
 from data_subscriber.es_conn_util import get_document_count, get_document_timestamp_min_max
-from dist_s1.forward_state_config_dao import fix_batch_id
+from dist_s1.forward_state_config_dao import fix_batch_id, to_historical_batch_id
 from opera_commons.es_connection import get_grq_es, get_mozart_es
 from util.opensearch_helpers import pit_scan
 
@@ -14,6 +12,7 @@ from util.opensearch_helpers import pit_scan
 GRQ_ES_DIST_S1_INDEX = "grq_*_l3_dist_s1*"
 CMR_RTC_CACHE_INDEX = "cmr_rtc_cache" #TODO: We should use wildcard later after we add year and month to the index name
 RTC_GRQ_INDEX_PATTERN = 'grq_*_l2_rtc_s1-*'
+HISTORICAL_STATE_CONFIG_INDEX_PATTERN = "grq_*_dist_s1-state-config"  # wildcard index so venues without historical state-configs return no hits rather than 404
 
 
 class RtcCacheSource(StrEnum):
@@ -70,8 +69,9 @@ def get_rtc_cache_source(settings):
 
 
 class DistDependency:
-    def __init__(self, logger, dist_products, bursts_to_products, product_to_bursts, settings):
+    def __init__(self, logger, dist_products, bursts_to_products, product_to_bursts, settings, proc_mode):
         self.logger = logger
+        self.proc_mode = proc_mode
         self.mozart_es = get_mozart_es(logger)
         self.grq_es = get_grq_es(logger)
         self.dist_products, self.bursts_to_products, self.product_to_bursts = (
@@ -110,21 +110,16 @@ class DistDependency:
                 file_paths,  # previous_tile_product_file_paths
                 None  # previous_tile_job_id
             ) # Previous tile product exists so run with it.
-        
-        self.logger.info(f"No previous tile product was found and cannot determine what the previous product should be. \
-Run without previous tile product.")
+
         if prev_product_download_batch_id is None:
+            self.logger.info("No previous tile product expected. Run without previous tile product.")
             return (
                 False,  # should_wait
                 None,  # previous_tile_product_file_paths
                 None  # previous_tile_job_id
             )
         
-        # TODO chrisjrd: refactor to remove. added for proper forward mode job lookup due to differences in batch_id between forward and historical.
-        prev_tile_job = self.find_job_download_batch_id(fix_batch_id(prev_product_download_batch_id))
-        if not prev_tile_job:  # no forward mode job found. check for historical mode job.
-            prev_tile_job = self.find_job_download_batch_id(prev_product_download_batch_id)
-
+        prev_tile_job = self.find_active_job(prev_product_download_batch_id)
         if prev_tile_job is not None:
             self.logger.info(f"Previous tile job found in state {prev_tile_job['_source']['status']}")
             return (
@@ -133,9 +128,9 @@ Run without previous tile product.")
                 prev_tile_job["_source"]["job_id"]  # previous_tile_job_id
             ) # Wait for the job to complete.
 
-        self.logger.info(f"No previous tile product and cannot find the previous tile job.  Run without previous tile product.")
+        self.logger.error(f"Immediate previous tile product {prev_product_download_batch_id} not found and no job for it. Will not run without it.")
         return (
-            False,  # should_wait
+            True,  # should_wait
             None,  # previous_tile_product_file_paths
             None  # previous_tile_job_id
         )
@@ -204,44 +199,106 @@ Run without previous tile product.")
                 None  # prev_product_download_batch_id
             )
 
+        # only the immediate previous batch is an acceptable prior.
+        # historical mode looks past its own skipped batches, which never produce a product.
+        # forward mode never looks past: it waits on the immediate previous batch.
+        walked_batch_ids = [download_batch_id]
         for prev_product_download_batch_id in prev_product_download_batch_ids:
             self.logger.info(f"Searching for previous tile product: {prev_product_download_batch_id} in GRQ products")
-            results = self.grq_es.search(
-                index=GRQ_ES_DIST_S1_INDEX,
-                body={
-                    "query": {
-                        "bool": {
-                            "must": [
-                                {"match": {
-                                    "metadata.accountability.L3_DIST_S1.trigger_dataset_id.keyword": prev_product_download_batch_id}}
-                            ]
-                        }
-                    }
-                }
-            )["hits"]["hits"]
-            if len(results) == 0:
-                continue  # to next hit until we find one that exists
-            elif len(results) == 1:
+            previous_tile_product = self.find_existing_product(prev_product_download_batch_id)
+            if previous_tile_product is not None:
                 return (
-                    results[0],  # latest_hit
+                    previous_tile_product,  # latest_hit | None
                     None  # prev_product_download_batch_id
                 )
-            else:
-                # Choose the one with the latest acquisition datetime and production datetime (tiebreak)
-                self.logger.warning(f"Multiple previous tile products found in GRQ ES. Choosing the one with the latest ID (acquisition datetime + production datetime).")
-                latest_hit = max(results, key=lambda x: x["_source"]["id"])
+            if self.proc_mode == "historical" and self.was_skipped_historical(prev_product_download_batch_id):
+                self.logger.info(f"Previous batch was skipped in historical mode. Checking the next older batch. {prev_product_download_batch_id=}")
+                walked_batch_ids.append(prev_product_download_batch_id)
+                continue
+            if (self.proc_mode == "historical"
+                    and self.chain_contains_start(walked_batch_ids)
+                    and self.find_active_job(prev_product_download_batch_id) is None):
+                self.logger.info(f"Historical chain starts after {prev_product_download_batch_id=}. No previous product expected.")
                 return (
-                    latest_hit,  # latest_hit
+                    None,  # latest_hit
                     None  # prev_product_download_batch_id
                 )
+            self.logger.error(f"Immediate previous DIST_S1 product not found: {prev_product_download_batch_id=}")
+            return (
+                None,  # latest_hit
+                prev_product_download_batch_id  # prev_product_download_batch_id
+            )
 
-        #prev_product_download_batch_id = first(prev_product_download_batch_ids.keys(), None)
-        prev_product_download_batch_id = first(prev_product_download_batch_ids, None)
-        self.logger.error(f"No previous DIST_S1 product results found. Using theoretical immediate {prev_product_download_batch_id=}")
+        self.logger.warning("All previous batches were skipped in historical mode.")
         return (
             None,  # latest_hit
-            prev_product_download_batch_id # prev_product_download_batch_id
+            None  # prev_product_download_batch_id
         )
+
+    def find_existing_product(self, download_batch_id):
+        """Find the DIST-S1 product for a batch, whether produced in historical or forward mode."""
+        trigger_dataset_ids = [
+            to_historical_batch_id(download_batch_id),  # historical mode, e.g. p36TYL_0_S1A_a368
+            fix_batch_id(download_batch_id),  # forward mode, e.g. 36TYL_0_S1A_368
+        ]
+        results = self.grq_es.search(
+            index=GRQ_ES_DIST_S1_INDEX,
+            body={
+                "query": {
+                    "bool": {
+                        "must": [
+                            {"terms": {
+                                "metadata.accountability.L3_DIST_S1.trigger_dataset_id.keyword": trigger_dataset_ids}}
+                        ]
+                    }
+                }
+            }
+        )["hits"]["hits"]
+        if not results:
+            return None
+        if len(results) > 1:
+            # Choose the one with the latest acquisition datetime and production datetime (tiebreak)
+            self.logger.warning(f"Multiple DIST-S1 products found for {download_batch_id=}. Choosing the one with the latest ID (acquisition datetime + production datetime).")
+        return max(results, key=lambda x: x["_source"]["id"])
+
+    def find_active_job(self, download_batch_id):
+        """Find an in-flight download or SCIFLO job for a batch, whether submitted in historical or forward mode."""
+        return (self.find_job_download_batch_id(fix_batch_id(download_batch_id))
+                or self.find_job_download_batch_id(to_historical_batch_id(download_batch_id)))
+
+    def was_skipped_historical(self, download_batch_id):
+        results = self.grq_es.search(
+            index=HISTORICAL_STATE_CONFIG_INDEX_PATTERN,
+            body={
+                "query": {
+                    "bool": {
+                        "must": [
+                            {"term": {"metadata.batch_id": fix_batch_id(download_batch_id)}},
+                            {"term": {"metadata.was_skipped": True}},
+                        ]
+                    }
+                },
+                "_source": False,
+            }
+        )["hits"]["hits"]
+        return bool(results)
+
+    def chain_contains_start(self, download_batch_ids):
+        results = self.grq_es.search(
+            index=HISTORICAL_STATE_CONFIG_INDEX_PATTERN,
+            body={
+                "query": {
+                    "bool": {
+                        "must": [
+                            {"terms": {"metadata.batch_id": [fix_batch_id(b) for b in download_batch_ids]}},
+                            {"term": {"metadata.is_first_in_chain": True}},
+                        ]
+                    }
+                },
+                "_source": False,
+            }
+        )["hits"]["hits"]
+        return bool(results)
 
     def sanity_check_cmr_rtc_cache(self):
         """
