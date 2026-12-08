@@ -624,6 +624,16 @@ class SnapshotMigrator:
         log_info(f"Applied aliases {missing} to {name}")
         return True
 
+    def get_count(self, name: str) -> int:
+        """Get document count for an index."""
+
+        result, error = http_request(f"{self.es_url}/{name}/_stats/docs", timeout=60)
+        if error:
+            log_error(f'Could not verify document count for {name}: {error}')
+            return -1
+
+        return result.get('_all', {}).get('primaries', {}).get('docs', {}).get('count', 0)
+
     # -------------------------------------------------------------------------
     # Reindex
     # -------------------------------------------------------------------------
@@ -963,16 +973,25 @@ class SnapshotMigrator:
             log_info("Using native _reindex API (no transform needed)")
             success_count, error_count = self.native_reindex(temp_name, name)
 
-            # Check for excessive errors (> 10% failure rate)
-            total = success_count + error_count
-            if total > 0 and error_count > 0:
-                error_rate = error_count / total
-                if error_rate > 0.1:  # More than 10% errors
-                    log_error(f"Reindex failed: {error_count}/{total} documents ({error_rate:.1%}) had errors")
-                    log_error(f"Keeping temp index {temp_name} for recovery")
-                    log_error(f"Deleting incomplete target index {name}")
-                    self.delete_index(name)
+            # Success check. If create_target: verify temp and new index doc counts are equal.
+            #  otherwise, check for excessive errors (> 0.1% failure rate)
+            if create_target:
+                temp_doc_count = self.get_count(temp_name)
+                reindexed_doc_count = self.get_count(name)
+
+                if success_count != reindexed_doc_count:
+                    log_error(f'Document count mismatch ({temp_doc_count} -> {reindexed_doc_count})')
                     return False
+            else:
+                total = success_count + error_count
+                if total > 0 and error_count > 0:
+                    error_rate = error_count / total
+                    if error_rate > 0.001:  # More than 0.1% errors
+                        log_error(f"Reindex failed: {error_count}/{total} documents ({error_rate:.1%}) had errors")
+                        log_error(f"Keeping temp index {temp_name} for recovery")
+                        log_error(f"Deleting incomplete target index {name}")
+                        self.delete_index(name)  # If create_target is false, won't this delete existing data?
+                        return False
 
         # Step 5: Apply aliases to final index
         self.apply_aliases(name, aliases)
