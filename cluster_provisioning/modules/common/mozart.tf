@@ -537,8 +537,8 @@ resource "aws_instance" "mozart" {
       export PATH=$HOME/conda/bin:$PATH;
       conda-unpack;
       echo installing gdal for manual execution of daac_data_subscriber.py ;
-      conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" gdal --yes --quiet ;
-      conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" poppler --yes --quiet ;
+      conda install --solver libmamba -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" gdal --yes --quiet ;
+      conda install --solver libmamba -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" poppler --yes --quiet ;
 
       rm -rf hysds-conda_env-${var.hysds_release}.tar.gz
       '
@@ -557,8 +557,11 @@ resource "aws_instance" "mozart" {
         # pick an older conda and drop packages the HySDS venvs import from here.
         # gdal and poppler go in one at a time: asked for together they can be
         # unsolvable against the environment even when each installs on its own.
-        conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" gdal --yes --quiet
-        conda install -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" poppler --yes --quiet
+        # The solver is named because the environment's default one (rattler) gives
+        # up on a gdal build that needs several installed libraries moved at once,
+        # which libmamba solves. Both ship in the HySDS conda environment.
+        conda install --solver libmamba -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" gdal --yes --quiet
+        conda install --solver libmamba -c conda-forge "conda>=$(conda --version | cut -d" " -f2)" poppler --yes --quiet
 
         rm -rf hysds-conda_env-${var.hysds_release}${local.mozart_arch_suffix}.tar.gz
 
