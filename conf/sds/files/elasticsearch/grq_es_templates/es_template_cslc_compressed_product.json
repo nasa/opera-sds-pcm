@@ -1,8 +1,9 @@
 {
   "index_patterns": [
-    "grq_1_l2_cslc_s1_compressed",
-    "grq_1_l2_cslc_s1_compressed-*"
+    "grq_*_l2_cslc_s1_compressed",
+    "grq_*_l2_cslc_s1_compressed-*"
   ],
+  "priority": 8,
   "template": {
     "aliases": {
       "grq": {}
