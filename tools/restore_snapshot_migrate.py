@@ -434,6 +434,7 @@ class SnapshotMigrator:
         overwrite: bool = False,
         fix_aliases: bool = False,
         keep_shards: bool = False,
+        merge_conflict: Optional[str] = None,
     ):
         self.es_url = es_url.rstrip("/")
         self.repository = repository
@@ -450,6 +451,7 @@ class SnapshotMigrator:
         self.keep_shards = keep_shards
         self.stats = Stats()
         self.single_node = self._is_single_node()
+        self.merge_conflict = merge_conflict or "ignore"
 
     def _is_single_node(self) -> bool:
         """Check if the cluster has only one data node."""
@@ -638,19 +640,22 @@ class SnapshotMigrator:
     # Reindex
     # -------------------------------------------------------------------------
 
-    def reindex(self, source: str, target: str, transform: Optional[Callable] = None) -> Tuple[int, int]:
+    def reindex(self, source: str, target: str) -> Tuple[int, int]:
         """Reindex documents with optional transformation."""
         if self.dry_run:
             log_info(f"[DRY-RUN] Would reindex {source} -> {target}")
             return 0, 0
 
-        # Check cluster health before starting
-        health, _ = http_request(f"{self.es_url}/_cluster/health", timeout=30)
-        if health:
-            status = health.get("status", "unknown")
-            if status == "red":
-                log_error("Cluster health is RED, waiting before reindex...")
-                time.sleep(30)
+        while True:
+            # Check cluster health before starting
+            health, _ = http_request(f"{self.es_url}/_cluster/health", timeout=30)
+            if health:
+                status = health.get("status", "unknown")
+                if status == "red":
+                    log_info("Cluster health is RED, waiting before reindex...")
+                    time.sleep(30)
+                else:
+                    break
 
         # Initialize scroll.  TODO: Use PIT?
         result, error = http_request(
@@ -671,13 +676,15 @@ class SnapshotMigrator:
             log_info(f"Reindexing {total_docs} documents...")
 
         success_count, error_count = 0, 0
+        if self.merge_conflict == 'overwrite':
+            op = "index"
+        else:
+            op = "create"
 
         while hits:
             bulk_lines = []
             for doc in hits:
-                if transform:
-                    doc = transform(doc)
-                bulk_lines.append(json.dumps({"index": {"_index": target, "_id": doc["_id"]}}))
+                bulk_lines.append(json.dumps({op: {"_index": target, "_id": doc["_id"]}}))
                 bulk_lines.append(json.dumps(doc.get("_source", {})))
 
             if bulk_lines:
@@ -697,19 +704,39 @@ class SnapshotMigrator:
                         response.raise_for_status()
                         bulk_result = response.json()
                         errors_logged = 0
+                        ignore_count = 0
+                        fatal_errors = []
                         for item in bulk_result.get("items", []):
-                            index_result = item.get("index", {})
+                            index_result = item.get(op, {})
                             if index_result.get("error"):
-                                error_count += 1
+                                err_type = index_result["error"].get("type", "unknown")
+                                err_reason = index_result["error"].get("reason", "unknown")
+
+                                if err_type == "version_conflict_engine_exception":
+                                    if self.merge_conflict == "error":
+                                        fatal_errors.append((index_result['_index'], index_result['_id']))
+                                    else:
+                                        ignore_count += 1
+                                    continue
+
                                 # Log first 3 errors for debugging
                                 if errors_logged < 3:
                                     doc_id = index_result.get("_id", "unknown")
-                                    err_type = index_result["error"].get("type", "unknown")
-                                    err_reason = index_result["error"].get("reason", "unknown")
                                     log_error(f"Doc {doc_id}: {err_type} - {err_reason[:200]}")
                                     errors_logged += 1
+                                error_count += 1
                             else:
                                 success_count += 1
+                        if fatal_errors:
+                            log_error(f'The following {len(fatal_errors):,} documents failed to merge '
+                                      f'due to version conflicts:')
+                            log_error('\tindex: document ID')
+                            for index, doc_id in fatal_errors:
+                                log_error(f'\t{index}: {doc_id}')
+                            log_error('Breaking merge early')
+                            return success_count, error_count
+                        if ignore_count:
+                            log_warn(f'Ignored {ignore_count:,} conflicting documents')
                         break  # Success, exit retry loop
                     except (requests.exceptions.RequestException, json.JSONDecodeError, TimeoutError) as e:
                         if attempt < max_retries - 1:
@@ -969,9 +996,16 @@ class SnapshotMigrator:
 
         # Step 4: Reindex if needed
         if reindex:
-            # Use native _reindex API for mapping-only migrations (more efficient)
-            log_info("Using native _reindex API (no transform needed)")
-            success_count, error_count = self.native_reindex(temp_name, name)
+            if not create_target and self.get_count(name) > 0:
+                # Use scroll+bulk for indices needing document transformation
+                log_info("Using manual reindex due to existing data")
+                success_count, error_count = self.reindex(temp_name, name)
+                tolerance = 0 if self.merge_conflict == "error" else 0.001
+            else:
+                # Use native _reindex API for mapping-only migrations (more efficient)
+                log_info("Using native _reindex API")
+                success_count, error_count = self.native_reindex(temp_name, name)
+                tolerance = 0.001
 
             # Success check. If create_target: verify temp and new index doc counts are equal.
             #  otherwise, check for excessive errors (> 0.1% failure rate)
@@ -979,18 +1013,19 @@ class SnapshotMigrator:
                 temp_doc_count = self.get_count(temp_name)
                 reindexed_doc_count = self.get_count(name)
 
-                if success_count != reindexed_doc_count:
+                if temp_doc_count != reindexed_doc_count:
                     log_error(f'Document count mismatch ({temp_doc_count} -> {reindexed_doc_count})')
                     return False
             else:
                 total = success_count + error_count
                 if total > 0 and error_count > 0:
                     error_rate = error_count / total
-                    if error_rate > 0.001:  # More than 0.1% errors
+                    if error_rate > tolerance:
                         log_error(f"Reindex failed: {error_count}/{total} documents ({error_rate:.1%}) had errors")
                         log_error(f"Keeping temp index {temp_name} for recovery")
-                        log_error(f"Deleting incomplete target index {name}")
-                        self.delete_index(name)  # If create_target is false, won't this delete existing data?
+                        if create_target:
+                            log_error(f"Deleting incomplete target index {name}")
+                            self.delete_index(name)
                         return False
 
         # Step 5: Apply aliases to final index
@@ -1043,6 +1078,7 @@ class SnapshotMigrator:
         log_info(f"  Templates: {len(self.templates.templates)} loaded")
         log_info(f"  Exclude patterns: {self.exclude_patterns}")
         log_info(f"  Merge patterns: {self.merge_patterns}")
+        log_info(f"  Merge conflict behavior: {self.merge_conflict}")
         print()
 
         # Get indices from snapshot
@@ -1163,7 +1199,11 @@ def parse_patterns(arg_value: Optional[str], default: List[str], disabled: bool)
     if disabled:
         return []
     if arg_value:
-        return [p.strip() for p in arg_value.split(",")]
+        patterns = [p.strip() for p in arg_value.split(",")]
+        if '_default_' in patterns:
+            patterns.remove('_default_')
+            patterns.extend(default)
+        return list(set(patterns))
     return default
 
 
@@ -1227,12 +1267,19 @@ Notes:
                         nargs="+")
     parser.add_argument("--replicas", type=int, default=DEFAULT_REPLICAS, help="Number of replicas")
     parser.add_argument("--batch-size", type=int, default=1000, help="Reindex batch size")
-    parser.add_argument("--exclude", help="Exclude patterns (comma-separated)")
+    parser.add_argument("--exclude", help="Exclude patterns (comma-separated)Pass \"_default_\" to include "
+                                        "default exclusion index patterns")
     parser.add_argument("--no-exclude", action="store_true", help="Disable default exclusions")
-    parser.add_argument("--merge", help="Merge patterns (comma-separated)")
+    parser.add_argument("--merge", help="Merge patterns (comma-separated). Pass \"_default_\" to include "
+                                        "default merge index patterns")
     parser.add_argument("--no-merge", action="store_true", help="Disable default merge patterns")
     parser.add_argument("--keep-shards", action="store_true",
                         help="Keep original shard count from snapshot (skip shard mismatch migration)")
+    parser.add_argument('--merge-conflict-behavior', choices=['ignore', 'overwrite', 'error'],
+                        default='ignore', help="How to handle conflicting documents when merging a snapshot index into "
+                                              "an existing index. ignore: do nothing on conflict, keep existing "
+                                              "documents; overwrite: overwrite existing documents; error: halt merge "
+                                              "on conflict", dest='conflict')
     parser.add_argument("--audit-containers", action="store_true",
                         help="Only report config docs on this cluster that reference another "
                              "code bucket or a missing container/job_spec (read-only)")
@@ -1307,6 +1354,7 @@ Notes:
         overwrite=args.overwrite,
         fix_aliases=args.fix_aliases,
         keep_shards=args.keep_shards,
+        merge_conflict=args.conflict,
     )
 
     success = migrator.run(args.indices)
