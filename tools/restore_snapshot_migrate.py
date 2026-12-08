@@ -628,6 +628,8 @@ class SnapshotMigrator:
 
     def get_count(self, name: str) -> int:
         """Get document count for an index."""
+        if self.dry_run:
+            return 0
 
         result, error = http_request(f"{self.es_url}/{name}/_stats/docs", timeout=60)
         if error:
