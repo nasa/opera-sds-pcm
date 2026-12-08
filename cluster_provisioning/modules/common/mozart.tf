@@ -532,7 +532,7 @@ resource "aws_instance" "mozart" {
       export PATH=$HOME/conda/bin:$PATH;
       conda-unpack;
       echo installing gdal for manual execution of daac_data_subscriber.py ;
-      conda install -y -c conda-forge conda gdal poppler --yes --quiet ;
+      conda install -y -c conda-forge conda gdal poppler curl --yes --quiet ;
 
       rm -rf hysds-conda_env-${var.hysds_release}.tar.gz
       '
@@ -559,6 +559,7 @@ resource "aws_instance" "mozart" {
         tar xfz hysds-verdi_venv-${var.hysds_release}.tar.gz
         rm -rf hysds-verdi_venv-${var.hysds_release}.tar.gz
       fi
+      ln -s /export/home/hysdsops/conda/bin/curl /export/home/hysdsops/mozart/bin/curl
       cd ~/mozart/ops
       if [ "${var.use_artifactory}" = true ]; then
         ~/download_artifact.sh -m "${var.artifactory_mirror_url}" -b "${var.artifactory_base_url}" "${var.artifactory_base_url}/${var.artifactory_repo}/gov/nasa/jpl/${var.project}/sds/pcm/${var.project}-sds-pcm-${var.pcm_branch}.tar.gz"
