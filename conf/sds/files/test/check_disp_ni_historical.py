@@ -12,6 +12,11 @@ cursor and its blocked/finished state all match the expectation, then reports ea
   - --expect frame_done: the frame is no longer blocked; the batch proc may still be walking others
   - --expect finished: the frame is no longer blocked and the batch proc disabled itself
 
+With --leftovers (DISP_NI_PROCESSING_MODE_ENABLED, as in the forward stage) the script hands the dates after a
+frame's last whole k-set over to forward processing, so the cursor moves on past the k-sets: --expect frame_done
+only needs it to have reached the end of them, and the frame may be waiting again for the compressed GSLC its first
+leftover date needs; --expect finished needs it past the last leftover date.
+
 Writes SUCCESS/ERROR lines in the same format check_datasets_file.py uses, so check_pcm.py can
 assert on the result file.
 """
@@ -72,15 +77,27 @@ def evaluate(args, proc, docs, frame):
     successes, errors = [], []
     frame_key = str(args.frame_id)
     expected_position = args.k * args.k_sets
+    leftovers = getattr(args, "leftovers", False)
 
     if proc is None:
         return successes, [f"no {JOB_TYPE} batch proc labeled {args.label!r}"]
 
     position = (proc.get("frame_states") or {}).get(frame_key)
-    if position == expected_position:
-        successes.append(f"batch proc cursor for frame {frame_key} is at {position} ({args.k_sets} k-sets of {args.k})")
+    if leftovers and args.expect == "finished":
+        # Past the last leftover date too
+        end = len(frame.sensing_datetimes)
+        at_expected = position == end
+        description = f"the end of its {end} dates ({args.k_sets} k-sets of {args.k}, then its leftover dates)"
+    elif leftovers and args.expect == "frame_done":
+        at_expected = position is not None and position >= expected_position
+        description = f"at least {expected_position} ({args.k_sets} k-sets of {args.k})"
     else:
-        errors.append(f"batch proc cursor for frame {frame_key} is {position}, expected {expected_position}")
+        at_expected = position == expected_position
+        description = f"{expected_position} ({args.k_sets} k-sets of {args.k})"
+    if at_expected:
+        successes.append(f"batch proc cursor for frame {frame_key} is at {position}, {description}")
+    else:
+        errors.append(f"batch proc cursor for frame {frame_key} is {position}, expected {description}")
 
     if len(docs) == expected_position:
         successes.append(f"gslc_catalog has {len(docs)} GSLCs for frame {frame_key}")
@@ -122,9 +139,9 @@ def evaluate(args, proc, docs, frame):
         if proc.get("enabled") is False:
             errors.append("batch proc disabled itself while the frame still has k-sets to process")
     else:
-        if blocked_since:
+        if blocked_since and not (leftovers and args.expect == "frame_done"):
             errors.append(f"frame {frame_key} is still recorded as blocked since {blocked_since}")
-        else:
+        elif not blocked_since:
             successes.append(f"frame {frame_key} is no longer blocked")
         if args.expect == "frame_done":
             pass
@@ -166,6 +183,8 @@ def main():
     ap.add_argument("--m", type=int, required=True)
     ap.add_argument("--k-sets", type=int, required=True, help="number of k-sets that should have been submitted")
     ap.add_argument("--expect", choices=["blocked", "frame_done", "finished"], required=True)
+    ap.add_argument("--leftovers", action="store_true",
+                    help="the batch proc hands the dates after the last whole k-set over to forward processing")
     ap.add_argument("--timeout-mins", type=int, default=30)
     ap.add_argument("--poll-secs", type=int, default=30)
     ap.add_argument("--out", required=True)

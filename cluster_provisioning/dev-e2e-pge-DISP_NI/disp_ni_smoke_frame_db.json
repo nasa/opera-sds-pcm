@@ -4,7 +4,7 @@
         "input_catalog": "gslc_catalog.csv",
         "nisar_gpkg": "opera-nisar-disp-frames.gpkg",
         "blackout_file": "nisar-blackout-dates-2026-10-27.json",
-        "description": "DISP-NI smoke test frame database: frames 26410 (NISAR 151_A_011, Hawaii), 13217 (NISAR 076_018, whose dates mix DHDH and SHSH GSLCs) and 8109 (NISAR 047_014, processed in mode 2005 full coverage though NISAR also made 4005 partial GSLCs and 4000_SH partial GUNWs of the same dates) as listed in ADT's opera-nisar-disp-consistent-gslc-2026-10-27.json, whose metadata is kept above."
+        "description": "DISP-NI smoke test frame database: frames 26410 (NISAR 151_A_011, Hawaii), 13217 (NISAR 076_018, whose dates mix DHDH and SHSH GSLCs) and 8109 (NISAR 047_014, processed in mode 2005 full coverage though NISAR also made 4005 partial GSLCs and 4000_SH partial GUNWs of the same dates) and 60 (NISAR 001_061, with only 8 dates, so it has no whole group at k=5 and 15) as listed in ADT's opera-nisar-disp-consistent-gslc-2026-10-27.json, whose metadata is kept above."
     },
     "data": {
         "26410": {
@@ -98,6 +98,20 @@
                 "2026-09-09T10:44:07",
                 "2026-09-21T10:44:07",
                 "2026-10-03T10:44:08"
+            ]
+        },
+        "60": {
+            "common_mode": "2005",
+            "common_coverage": "F",
+            "sensing_time_list": [
+                "2026-06-26T06:36:22",
+                "2026-07-08T06:36:21",
+                "2026-07-20T06:36:21",
+                "2026-08-13T06:36:16",
+                "2026-08-25T06:36:20",
+                "2026-09-06T06:36:16",
+                "2026-09-18T06:36:16",
+                "2026-09-30T06:36:16"
             ]
         }
     }

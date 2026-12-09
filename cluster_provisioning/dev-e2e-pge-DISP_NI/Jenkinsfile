@@ -47,6 +47,8 @@ pipeline {
                description: 'Most k-sets the smoke test historical walk processes per frame, at least 2. A frame with fewer than this many k of dates walks fewer.')
         booleanParam(name: 'DISP_NI_SMOKE_PGE_SIM_MODE', defaultValue: false,
                description: 'Walk without the PGE: each DISP-NI job writes dummy outputs named and counted as the PGE would for its inputs.')
+        booleanParam(name: 'DISP_NI_SMOKE_FORWARD', defaultValue: false,
+               description: 'Also test forward processing: frames 26410, 13217, 8109 and 60 get GSLCs after the frame database ends, and the historical walk hands each frame\'s leftover dates to forward processing.')
     }
 
     environment {
@@ -207,6 +209,7 @@ disp_ni_smoke_k = ${params.DISP_NI_SMOKE_K}
 disp_ni_smoke_m = ${params.DISP_NI_SMOKE_M}
 disp_ni_smoke_k_sets = ${params.DISP_NI_SMOKE_K_SETS}
 disp_ni_smoke_pge_sim_mode = ${params.DISP_NI_SMOKE_PGE_SIM_MODE}
+disp_ni_smoke_forward = ${params.DISP_NI_SMOKE_FORWARD}
 
 cnm_r_sqs_arn = {
   dev  = "${env.CNM_R_SQS_ARN_DEV}"

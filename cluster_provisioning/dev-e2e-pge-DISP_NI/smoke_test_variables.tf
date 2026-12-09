@@ -16,8 +16,15 @@ variable "disp_ni_smoke_k_sets" {
   default = 5
 }
 
-# true runs the walk without the PGE: each SCIFLO_L3_DISP_NI job writes the outputs the PGE would for its inputs
+# true runs the walk without the PGE: each SCIFLO_L3_DISP_NI_hist or SCIFLO_L3_DISP_NI job writes the outputs the PGE would for its inputs
 variable "disp_ni_smoke_pge_sim_mode" {
+  type    = bool
+  default = false
+}
+
+# true also tests forward processing: gslc_catalog_ingest, the k-cycle evaluator and SCIFLO_L3_DISP_NI over GSLCs
+# that come after the frame database's last date, with the leftover dates handed over from the historical walk
+variable "disp_ni_smoke_forward" {
   type    = bool
   default = false
 }
