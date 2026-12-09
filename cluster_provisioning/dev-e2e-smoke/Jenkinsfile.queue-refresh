@@ -2,8 +2,8 @@
 //
 // Lightweight; never dispatches and never holds the cluster. Every ~5 min it:
 //   - posts/updates "Queued - N ahead" statuses on waiting PR head SHAs (the poller is blocked
-//     for ~1 hr per test, so it can't keep these current), and "Not queued: draft" on queued
-//     PRs turned draft
+//     for ~1 hr per test, so it can't keep these current), and "Not queued: ..." on queued
+//     PRs turned draft or labeled smoke-test-hold
 //   - publishes the "Smoke Test Queue" page (HTML Publisher) and queue.json
 //
 // Queue order comes from pr_queue.groovy, the same code the poller dispatches from.

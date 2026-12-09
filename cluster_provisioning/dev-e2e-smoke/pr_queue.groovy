@@ -8,7 +8,7 @@
 //
 // GitHub commit statuses (context CONTEXT) are the only state store:
 //   pending "Queued - N ahead"     waiting (posted only by the refresh job)
-//   pending "Not queued: <reason>" parked, e.g. a queued PR turned draft (refresh job only);
+//   pending "Not queued: <reason>" parked: a queued PR turned draft or given HOLD_LABEL (refresh job only);
 //                                  re-queued at the back once eligible again
 //   pending "Running"              in progress (posted only by dev-e2e-smoke). Older than
 //                                  STALE_RUNNING_HOURS means the build died without reporting:
@@ -28,6 +28,9 @@ import groovy.transform.Field
 @Field final String BASE_BRANCH = 'develop'
 @Field final String CONTEXT = 'jenkins/smoke-test-e2e'
 @Field final String RETRY_LABEL = 'smoke-test-retry'
+// Keeps a PR out of the queue (status "Not queued: smoke-test-hold label") until removed; it
+// then re-queues at the back. Doesn't stop a running test: abort the dev-e2e-smoke build for that.
+@Field final String HOLD_LABEL = 'smoke-test-hold'
 @Field final String TOKEN_CREDENTIALS_ID = 'opera-pcm-github-status-token'
 @Field final List TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR']
 // Nightly develop run: dispatched only when NIGHTLY_START_HOUR <= hour < NIGHTLY_END_HOUR in
@@ -227,7 +230,10 @@ TZ='${NIGHTLY_TZ}' date +%-H
         entry.retry = hasLabel(pr, RETRY_LABEL)
         def where = classify(entry, statuses, staleCutoff, now)
         if (where == 'running') {
-            running << entry            // a retry label waits until the run finishes
+            running << entry            // a retry or hold label waits until the run finishes
+        } else if (where == 'candidate' && hasLabel(pr, HOLD_LABEL)) {
+            entry.reason = "${HOLD_LABEL} label".toString()   // parked until the label is removed
+            skipped << entry
         } else if (where == 'candidate') {
             candidates << entry
         } else {
@@ -286,7 +292,9 @@ def syncQueuedStatuses(Map q, String targetUrl) {
         }
     }
     for (e in q.skipped) {
-        if (isQueued(e.latest)) {   // was queued, now ineligible (draft): don't leave "N ahead" up
+        // Was queued (or its run died), now ineligible (draft, hold label): don't leave
+        // "N ahead" or a dead "Running" up.
+        if (isQueued(e.latest) || e.stale) {
             updates << [entry: e, description: "Not queued: ${e.reason}".toString()]
         }
     }
@@ -503,7 +511,8 @@ String renderHtml(Map q, String buildNumber, String buildUrl) {
 <h1>Smoke Test Queue</h1>
 <p>PRs against <code>${esc(BASE_BRANCH)}</code> in ${esc(REPO)}, tested one at a time (status context <code>${esc(CONTEXT)}</code>).
 Nightly <code>${esc(BASE_BRANCH)}</code> window: ${NIGHTLY_START_HOUR}:00&ndash;${NIGHTLY_END_HOUR}:00 ${esc(NIGHTLY_TZ)}
-(currently ${q.nightlyWindow ? 'open' : 'closed'}). Re-run a PR with the <code>${esc(RETRY_LABEL)}</code> label.</p>
+(currently ${q.nightlyWindow ? 'open' : 'closed'}). Re-run a PR with the <code>${esc(RETRY_LABEL)}</code> label; keep it out of the queue with the
+<code>${esc(HOLD_LABEL)}</code> label. To stop a running test, abort its build.</p>
 <h2>Running (${q.running.size()})</h2>
 ${table(['PR', 'Author', 'SHA', 'Started (UTC)', 'Build'], runningRows)}
 <h2>Queued (${q.queued.size()})</h2>

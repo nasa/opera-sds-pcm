@@ -45,9 +45,16 @@ GitHub calls into Jenkins.
   A push gives the PR a new head SHA, which joins the back of the queue.
 - **Re-running:** add the `smoke-test-retry` label (removed automatically when the run is
   dispatched), or run `dev-e2e-smoke` by hand with `COMMIT_SHA` set.
+- **Cancelling:**
+  - *Queued:* add the `smoke-test-hold` label. The PR shows `Not queued: smoke-test-hold label`
+    until the label is removed, then re-queues at the back. Hold beats retry.
+  - *Running:* abort the `dev-e2e-smoke` build. It posts `error: Smoke test aborted` and isn't
+    re-dispatched. (Add the hold label first if the build is still waiting for the PR slot:
+    those aborts post nothing, so the PR would be dispatched again.)
 - **Status lifecycle:** `Queued - N ahead` → `Running` (links to the build) → success /
   failure (assertions or pipeline) / error (aborted or timed out, 3 h limit).
   - A queued PR turned draft shows `Not queued: draft`; marking it ready re-queues it at the back.
+    Drafts are skipped; for a PR that should stay ready for review, use the hold label instead.
   - A `Running` older than 5 h (the build died without reporting a result) is re-queued
     automatically.
 
