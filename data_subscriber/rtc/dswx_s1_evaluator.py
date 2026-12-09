@@ -14,7 +14,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Union
 
 from dateutil.parser import parse as dt_parse
-from opensearchpy.helpers import scan
 from shapely import from_geojson
 from shapely.geometry import Polygon, MultiPolygon
 from shapely.io import to_geojson
@@ -40,6 +39,7 @@ from util.exec_util import exec_wrapper
 from util.geo_util import area_from_polygon
 from util.job_util import is_running_outside_verdi_worker_context as is_not_verdi
 from util.job_util import supply_job_id
+from util.opensearch_helpers import pit_scan
 
 logger = get_logger()
 
@@ -401,7 +401,7 @@ class RTCMgrsEvaluator:
         for polygon in polygons:
             if polygon is None:
                 logger.warning('Unable to compute coverage as one or more RTCs does not have geo metadata')
-                coverage_area = float('nan')
+                coverage_area = None
                 break
             elif isinstance(polygon, MultiPolygon):
                 for geom in polygon.geoms:
@@ -419,9 +419,12 @@ class RTCMgrsEvaluator:
             else:
                 raise ValueError(f'Unexpected polygon type: {type(polygon)}')
 
-        coverage_area = round(coverage_area, 3)
-
-        logger.info(f'Coverage area for state config {sc_id}: {coverage_area:,} km^2')
+        if coverage_area is not None:
+            coverage_area = round(coverage_area, 3)
+            logger.info(f'Coverage area for state config {sc_id}: {coverage_area:,} km^2')
+        else:
+            logger.warning(f'Coverage area for state config {sc_id} is undefined as one or more covering RTCs have no '
+                           f'polygon data')
 
         if state_config_updated:
             if existing_jobs and set(existing_jobs[-1].get('triggered_bursts', [])) == set(found_bursts):
@@ -471,9 +474,9 @@ class RTCMgrsEvaluator:
                 state += ' but runnable'
 
         short_msg = (f"{mgrs_set_id}${cycle_number}${sensor} {state} with {n_found}/{n_expected} "
-                     f"[{coverage_area:,} km^2]{excluded_msg_str}")
+                     f"[{coverage_area or float('nan'):,} km^2]{excluded_msg_str}")
         detail_msg = (f"Tile set {mgrs_set_id}${cycle_number}${sensor}: {state} with {n_found}/{n_expected}"
-                      f"{excluded_msg_str} bursts [{coverage_area:,} km^2]")
+                      f"{excluded_msg_str} bursts [{coverage_area or float('nan'):,} km^2]")
 
         if missing:
             detail_msg += f', missing: {missing}'
@@ -560,8 +563,7 @@ class RTCMgrsEvaluator:
 
         results = []
 
-        for hit in scan(self.es_conn.es, query=body, index=c.RTC_DATASET_ES_PATTERN,
-                        size=1_000, clear_scroll=True, scroll="2m"):
+        for hit in pit_scan(self.es_conn.es, index=c.RTC_DATASET_ES_PATTERN, query=body, size=1_000, keep_alive="2m"):
             if 'acquisition_cycle' in hit.get('_source', {}).get('metadata', {}):
                 if hit['_source']['metadata']['acquisition_cycle'] != cycle_number:
                     logger.error(f'Returned doc {hit["_id"]} despite having mismatched acq cycle. '
@@ -695,7 +697,7 @@ class RTCMgrsEvaluator:
         logger.info(f'Computed minimum burst count for tile set {tile_set_id}: {minimum_burst_count}')
 
         minimum_coverage_area = float(self.settings.get('DSWX_S1', {}).get('MIN_COVERAGE_AREA', 0))
-        if not math.isnan(coverage_area):
+        if coverage_area is not None:
             sufficient_area = coverage_area >= minimum_coverage_area
         else:
             logger.warning('SC coverage area is NaN, so skipping area check')
@@ -723,7 +725,8 @@ class RTCMgrsEvaluator:
             elif lof == 'water':
                 skipped_reason = 'tile set is over water'
             elif not sufficient_area:
-                skipped_reason = f'insufficient coverage area: {coverage_area:,} km^2 vs {minimum_coverage_area:,} km^2'
+                skipped_reason = (f'insufficient coverage area: {coverage_area or float("nan"):,} km^2 '
+                                  f'vs {minimum_coverage_area:,} km^2')
             else:
                 skipped_reason = 'unknown'
         else:
@@ -790,7 +793,7 @@ class RTCMgrsEvaluator:
         metadata = state_config
 
         minimum_coverage_area = float(self.settings.get('DSWX_S1', {}).get('MIN_COVERAGE_AREA', 0))
-        if not math.isnan(metadata[c.COVERAGE_AREA]):
+        if metadata[c.COVERAGE_AREA] is not None:
             sufficient_area = metadata[c.COVERAGE_AREA] >= minimum_coverage_area
         else:
             logger.warning('SC coverage area is NaN, so skipping area check')
@@ -807,7 +810,7 @@ class RTCMgrsEvaluator:
             elif lof == 'water':
                 skipped_reason = 'tile set is over water'
             elif not sufficient_area:
-                skipped_reason = (f'insufficient coverage area: {metadata[c.COVERAGE_AREA]:,} km^2 '
+                skipped_reason = (f'insufficient coverage area: {metadata[c.COVERAGE_AREA] or float("nan"):,} km^2 '
                                   f'vs {minimum_coverage_area:,} km^2')
             else:
                 skipped_reason = 'unknown'
