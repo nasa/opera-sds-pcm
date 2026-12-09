@@ -490,6 +490,19 @@ variable "queues" {
       "total_jobs_metric" = true
       "use_on_demand"     = true
     }
+    "opera-job_worker-sciflo-l3_disp_ni_hist" = {
+      "name"          = "opera-job_worker-sciflo-l3_disp_ni_hist"
+      "log_file_name" = "run_sciflo_L3_DISP_NI"
+      "instance_type" = ["m6a.8xlarge", "m7a.8xlarge", "m8a.8xlarge",
+      "r6a.4xlarge", "r7a.4xlarge", "r8a.4xlarge"]
+      "user_data"         = "launch_template_user_data_no_swap.sh.tmpl"
+      "root_dev_size"     = 100
+      "data_dev_size"     = 3000
+      "min_size"          = 0
+      "max_size"          = 10
+      "total_jobs_metric" = true
+      "use_on_demand"     = true
+    }
     "opera-job_worker-sciflo-l4_cal_disp" = {
       "name"          = "opera-job_worker-sciflo-l4_cal_disp"
       "log_file_name" = "run_sciflo_L4_CAL_DISP"
@@ -1094,6 +1107,11 @@ variable "disp_ni_smoke_pge_sim_mode" {
   default = false
 }
 
+variable "disp_ni_smoke_forward" {
+  type    = bool
+  default = false
+}
+
 variable "hls_provider" {
   default = "LPCLOUD"
 }
@@ -1191,6 +1209,14 @@ variable "gcov_catalog_ingest_trigger_frequency" {
 }
 
 variable "gcov_catalog_ingest_trigger_window" {
+  default = 60
+}
+
+variable "gslc_catalog_ingest_trigger_frequency" {
+  default = 60
+}
+
+variable "gslc_catalog_ingest_trigger_window" {
   default = 60
 }
 

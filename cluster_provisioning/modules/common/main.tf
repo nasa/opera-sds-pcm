@@ -44,6 +44,7 @@ locals {
   cslc_query_job_type              = "cslc_query"
 
   gcov_catalog_ingest_job_type = "gcov_catalog_ingest"
+  gslc_catalog_ingest_job_type = "gslc_catalog_ingest"
   dswx_ni_eval_job_type        = "dswx_ni_mgrs_evaluator"
 
   rtc_catalog_ingest_job_type = "rtc_catalog_ingest"
