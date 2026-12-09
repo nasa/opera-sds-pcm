@@ -19,7 +19,7 @@ echo "##########################################"
 echo "Running job to download ASFDAAC NISAR GSLC data for one DISP-NI k-set"
 date
 
-# Historical processing: gather one k-set of GSLCs and submit its SCIFLO_L3_DISP_NI job
+# Historical processing: gather one k-set of GSLCs and submit its SCIFLO_L3_DISP_NI_hist job
 echo "python $OPERA_HOME/data_subscriber/daac_data_subscriber.py download -p ASF-NISAR-GSLC $* 2>&1"
 python $OPERA_HOME/data_subscriber/daac_data_subscriber.py download -p ASF-NISAR-GSLC $* > run_job.log 2>&1
 

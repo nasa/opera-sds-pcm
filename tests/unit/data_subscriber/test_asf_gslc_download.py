@@ -1,4 +1,4 @@
-"""Download of one DISP-NI k-set and submission of its SCIFLO_L3_DISP_NI job.
+"""Download of one DISP-NI k-set and submission of its SCIFLO_L3_DISP_NI_hist job.
 
 The download job is the only place a k-set's GSLCs, the compressed GSLCs of the frame's earlier
 k-sets, its GUNWs and the frequency/polarization they share come together, so the PGE job's inputs are
@@ -100,7 +100,7 @@ def run(docs, published=(), transfer_protocol="auto", gunw_items=(), settings=No
     es_conn = make_es_conn(docs, published)
     with patch("data_subscriber.gslc.asf_gslc_download.try_submit_mozart_job", return_value="sciflo-1") as submit, \
             patch("data_subscriber.gslc.asf_gslc_download.SettingsConf") as settings_conf, \
-            patch("data_subscriber.gslc.asf_gslc_download.async_query_cmr_v2", new_callable=AsyncMock,
+            patch("data_subscriber.gslc.gunw_utils.async_query_cmr_v2", new_callable=AsyncMock,
                   return_value=list(gunw_items)) as cmr_query:
         settings_conf.return_value.cfg = settings or SETTINGS
         result = AsfDaacGslcDownload("ASF-NISAR-GSLC", disp_ni_frame_db_file=DISP_NI_DB).run_download(
@@ -133,8 +133,8 @@ def test_first_k_set_submits_its_gslcs_from_asf_s3_with_no_compressed_gslcs():
     assert metadata["save_compressed_slc"] is True
     assert metadata["processing_mode"] == "historical"
     assert metadata["bounding_box"] == [-155.0, 19.0, -154.0, 20.0 + K - 1]
-    assert kwargs["job_spec"] == "job-SCIFLO_L3_DISP_NI:test-release"
-    assert kwargs["job_queue"] == "opera-job_worker-sciflo-l3_disp_ni"
+    assert kwargs["job_spec"] == "job-SCIFLO_L3_DISP_NI_hist:test-release"
+    assert kwargs["job_queue"] == "opera-job_worker-sciflo-l3_disp_ni_hist"
     assert kwargs["payload_hash"] == hashlib.md5("".join(sorted(gslc_paths)).encode()).hexdigest()
     assert {p["name"]: p["value"] for p in kwargs["params"]}["dataset_type"] == "L2_GSLC_NI"
     assert sorted(c.args[0] for c in es_conn.mark_product_as_downloaded.call_args_list) == \

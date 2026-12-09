@@ -19,7 +19,7 @@
       }
     }
   ],
-  "recommended-queues": [ "opera-job_worker-sciflo-l3_disp_ni" ],
+  "recommended-queues": [ "opera-job_worker-sciflo-l3_disp_ni_hist" ],
   "disable_pre_builtins": true,
   "disable_post_builtins": true,
   "pre": [

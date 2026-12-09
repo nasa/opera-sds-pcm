@@ -1,5 +1,5 @@
 {
-  "label": "SCIFLO_L3_DISP_NI",
+  "label": "SCIFLO_L3_DISP_NI_hist",
   "allowed_accounts": [ "ops" ],
   "enable_dedup": true,
   "params": [

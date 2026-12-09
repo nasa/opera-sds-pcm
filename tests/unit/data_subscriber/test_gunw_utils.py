@@ -124,3 +124,79 @@ def test_only_gunws_in_the_coverage_of_the_k_sets_gslcs_are_used():
     assert {g.coverage for g in full} == {"F"}
     assert {g.coverage for g in partial} == {"P"}
     assert select_gunws(gunws((4, 5), coverage="P"), {FRAME: [4, 5]}, ["4000_SH"], "F") is None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The CMR lookup both historical and forward processing use, over the GSLCs a job will actually take
+# ---------------------------------------------------------------------------------------------------------------
+
+from unittest.mock import AsyncMock, patch  # noqa: E402
+
+from data_subscriber.gslc.gslc_utils import parse_gslc_granule_id  # noqa: E402
+from data_subscriber.gslc.gunw_utils import select_gunw_granules  # noqa: E402
+
+SETTINGS = {"DISP_NI": {"GUNW_MODE_POLARIZATION_PREFERENCE": {"4005": ["4000_SH"]}}}
+
+
+def gslc_of_cycle(cycle):
+    day = f"2026{(cycle - 3) // 3 + 1:02d}{(cycle - 3) % 3 * 10 + 1:02d}"
+    return parse_gslc_granule_id(
+        f"NISAR_L2_PR_GSLC_{cycle:03d}_151_A_011_4005_DHDH_A_{day}T155041_{day}T155058_P05023_N_F_J_001")
+
+
+def cmr_gunw(reference, secondary):
+    granule_id = gunw_id(reference, secondary, coverage="F")
+    return {"umm": {"GranuleUR": granule_id, "RelatedUrls": [
+        {"URL": f"s3://asf-nisar-gunw/{granule_id}/{granule_id}.h5"},
+        {"URL": f"https://nisar.asf/GUNW/{granule_id}/{granule_id}.h5"},
+        {"URL": f"s3://asf-nisar-gunw/{granule_id}/{granule_id}_QA_STATS.h5"}]}}
+
+
+def lookup(cycles, items, settings=SETTINGS):
+    with patch("data_subscriber.gslc.gunw_utils.async_query_cmr_v2", new_callable=AsyncMock,
+               return_value=items) as cmr_query:
+        granules = select_gunw_granules(26410, "4005", [gslc_of_cycle(c) for c in cycles], "token", "cmr.example",
+                                        settings)
+    return granules, cmr_query
+
+
+def chain_ids(granules):
+    return [g["gunw"].granule_id for g in granules]
+
+
+def test_a_window_whose_dates_are_all_consecutive_gets_a_gunw_for_each_pair():
+    granules, cmr_query = lookup([4, 5, 6, 7], [cmr_gunw(a, b) for a, b in ((4, 5), (5, 6), (6, 7), (7, 8))])
+
+    assert chain_ids(granules) == [gunw_id(4, 5, coverage="F"), gunw_id(5, 6, coverage="F"),
+                                   gunw_id(6, 7, coverage="F")]
+    assert all(g["s3_url"].endswith(".h5") and "QA_STATS" not in g["s3_url"] for g in granules)
+    assert cmr_query.await_count == 1
+
+
+def test_a_forward_window_that_drops_the_overlapping_date_gets_none_without_a_gunw_spanning_it():
+    # Cycle 6 is the date the newest compressed GSLC ends on and is not in the job's GSLCs. NISAR made the
+    # nearest-neighbour GUNWs only
+    granules, _ = lookup([4, 5, 7, 8], [cmr_gunw(a, b) for a, b in ((4, 5), (5, 6), (6, 7), (7, 8))])
+
+    assert granules == []
+
+
+def test_a_forward_window_that_drops_the_overlapping_date_gets_gunws_if_nisar_made_one_spanning_it():
+    granules, _ = lookup([4, 5, 7, 8], [cmr_gunw(a, b) for a, b in ((4, 5), (5, 7), (7, 8))])
+
+    assert chain_ids(granules) == [gunw_id(4, 5, coverage="F"), gunw_id(5, 7, coverage="F"),
+                                   gunw_id(7, 8, coverage="F")]
+
+
+def test_a_mode_with_no_configured_gunws_skips_the_cmr_query():
+    granules, cmr_query = lookup([4, 5], [cmr_gunw(4, 5)], settings={"DISP_NI": {}})
+
+    assert granules == []
+    cmr_query.assert_not_awaited()
+
+
+def test_no_gslcs_means_no_gunws_and_no_query():
+    granules, cmr_query = lookup([], [cmr_gunw(4, 5)])
+
+    assert granules == []
+    cmr_query.assert_not_awaited()
