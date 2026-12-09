@@ -2,9 +2,14 @@ pipeline {
     agent { label 'master' }
 
     options {
-        // Prevent multiple builds from running on the same venue simultaneously
-        // (each venue has one set of AWS resources/buckets)
-        lock(resource: "smoke-test-e2e-${params.VENUE ?: 'default'}")
+        // PR-gating runs (ACTION=apply with COMMIT_SHA) share one fixed slot, so at most one
+        // PR-gating cluster exists at a time; the Claim Commit guard relies on this.
+        // Everything else (manual debug runs, all destroys) keeps one-at-a-time per venue, so
+        // manual runs and PR runs never wait on each other. Clusters on the same venue are
+        // independent; only the venue's S3 buckets are shared (never purge on PR runs).
+        lock(resource: (params.ACTION == 'apply' && params.COMMIT_SHA?.trim())
+                           ? 'smoke-test-pr-slot'
+                           : "smoke-test-e2e-${params.VENUE ?: 'default'}")
         timestamps()
         buildDiscarder(logRotator(numToKeepStr: '20'))
     }
@@ -23,7 +28,9 @@ pipeline {
         string(name: 'AWS_KEYPAIR_NAME', defaultValue: 'pcmdev',
                description: 'AWS EC2 keypair name. Must match the selected SSH key credential.')
         string(name: 'PCM_BRANCH', defaultValue: 'develop',
-               description: 'opera-sds-pcm branch to deploy.')
+               description: 'opera-sds-pcm branch to deploy. Ignored (informational) when COMMIT_SHA is set.')
+        string(name: 'COMMIT_SHA', defaultValue: '',
+               description: 'Optional full 40-char commit SHA to deploy and report to GitHub (jenkins/smoke-test-e2e). Set by the PR poller.')
         string(name: 'PCM_COMMONS_BRANCH', defaultValue: 'develop',
                description: 'pcm_commons branch.')
         string(name: 'PRODUCT_DELIVERY_BRANCH', defaultValue: 'develop',
@@ -75,6 +82,12 @@ pipeline {
         stage('Load Infrastructure Config') {
             steps {
                 script {
+                    if (commitSha()) {
+                        // GitHub helpers (statuses, pinned ref, Claim Commit). Loaded first so the
+                        // post block can report failures from any later stage. Binding variable
+                        // (no `def`) so helper methods and post conditions can see it.
+                        prQueue = load "${TF_DIR}/pr_queue.groovy"
+                    }
                     if (!fileExists(env.INFRA_CONFIG)) {
                         error("Infrastructure config not found: ${env.INFRA_CONFIG}\nSee smoke_test_e2e_infra.env.template for required variables.")
                     }
@@ -106,6 +119,9 @@ pipeline {
                     if (params.ACTION == 'apply' && !params.JENKINS_API_USER?.trim()) {
                         error("JENKINS_API_USER is required. Set it to the Jenkins username that owns the selected JENKINS_API_KEY credential.")
                     }
+                    if (commitSha() && !(commitSha() ==~ /[0-9a-f]{40}/)) {
+                        error("COMMIT_SHA must be a full 40-character lowercase hex SHA, got '${commitSha()}'.")
+                    }
 
                     if (params.ACTION == 'apply') {
                         env.COUNTER = "${env.BUILD_NUMBER}".padLeft(4, '0')
@@ -115,6 +131,17 @@ pipeline {
 
                     env.TF_STATE_KEY = "${TF_STATE_PREFIX}/${params.VENUE}-${env.COUNTER}/terraform.tfstate"
 
+                    // Branch actually deployed. Pin Commit replaces it with smoke-test-<sha12>.
+                    env.EFFECTIVE_PCM_BRANCH = params.PCM_BRANCH
+                    if (params.ACTION == 'destroy' && commitSha()) {
+                        // Tearing down a kept-alive COMMIT_SHA cluster: delete its pinned branch too.
+                        env.PIN_BRANCH = pinBranchName()
+                    }
+
+                    if (commitSha()) {
+                        currentBuild.description = "${commitSha().substring(0, 7)} on ${params.VENUE}"
+                    }
+
                     echo """
 ============================================================
 Smoke Test E2E — ${params.ACTION.toUpperCase()}
@@ -122,6 +149,7 @@ Smoke Test E2E — ${params.ACTION.toUpperCase()}
 Venue:       ${params.VENUE}
 Counter:     ${env.COUNTER}
 PCM Branch:  ${params.PCM_BRANCH}
+Commit SHA:  ${commitSha() ?: '(none: standalone run, no GitHub status)'}
 State:       s3://${env.TF_STATE_BUCKET}/${env.TF_STATE_KEY}
 ============================================================
 """
@@ -129,40 +157,108 @@ State:       s3://${env.TF_STATE_BUCKET}/${env.TF_STATE_KEY}
             }
         }
 
-        stage('Validate AWS Resources') {
+        stage('Claim Commit') {
+            // Duplicate-run guard. Runs inside the PR-slot lock, so any COMMIT_SHA build that held
+            // the lock before us has finished. If one of them tested this SHA after we started
+            // (manual run racing the poller, or a double dispatch after a restart), skip
+            // everything: no cluster, no status. Results from before we started are ignored, so
+            // re-runs still go ahead.
+            when { expression { params.ACTION == 'apply' && commitSha() } }
             steps {
                 script {
-                    // Security group IDs are sourced from the infra config file.
-                    // Validate they look like real sg-* IDs before proceeding.
-                    def sgVars = [
-                        'CLUSTER_SG': env.CLUSTER_SG,
-                        'PUBLIC_VERDI_SG': env.PUBLIC_VERDI_SG,
-                        'PRIVATE_VERDI_SG': env.PRIVATE_VERDI_SG,
-                    ]
-                    def missing = sgVars.findAll { k, v -> !v || !v.startsWith('sg-') }
-                    if (missing) {
-                        error("Invalid or missing security group IDs in ${env.INFRA_CONFIG}: ${missing.collect { k, v -> "${k}='${v ?: ''}'" }.join(', ')}. Expected sg-xxxxxxxx format.")
+                    def startIso = sh(returnStdout: true, label: 'build start (UTC)',
+                                      script: "date -u -d @\$(( ${currentBuild.startTimeInMillis} / 1000 )) +%Y-%m-%dT%H:%M:%SZ").trim()
+                    def claim = null
+                    prQueue.withGitHub {
+                        claim = prQueue.findClaim(commitSha(), startIso, env.BUILD_URL)
                     }
-                    echo "Security groups: cluster=${env.CLUSTER_SG}, public=${env.PUBLIC_VERDI_SG}, private=${env.PRIVATE_VERDI_SG}"
+                    if (claim) {
+                        env.DUPLICATE = 'true'
+                        currentBuild.result = 'NOT_BUILT'
+                        currentBuild.description = "duplicate: ${commitSha().substring(0, 7)} already tested"
+                        echo "Commit ${commitSha()} was already tested after this build started " +
+                             "(${claim.state} '${claim.description}' at ${claim.created_at} by ${claim.target_url}). " +
+                             "Skipping: no cluster, no GitHub status."
+                    } else {
+                        echo "No newer claim on ${commitSha()} (build started ${startIso}). Proceeding."
+                    }
                 }
             }
         }
 
-        stage('Generate Terraform Files') {
-            steps {
-                dir(TF_DIR) {
-                    // Copy SSH key to workspace so the path persists across builds.
-                    // On destroy, the key file already exists from the apply build —
-                    // only copy if missing (avoids requiring SSH_KEY_CRED_ID for destroy).
-                    sh """
-                        if [ ! -f "${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem" ]; then
-                            cp "${SSH_KEY}" "${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
-                            chmod 600 "${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
-                        fi
-                    """
+        stage('Deploy and Test') {
+            when { expression { !env.DUPLICATE } }
+            // Stage-level, not pipeline-level: a pipeline-level timeout also wraps `post`, which
+            // could kill the fallback destroy partway. Lock wait doesn't count toward it.
+            options { timeout(time: 3, unit: 'HOURS') }
+            stages {
+                stage('Set GitHub Status: Running') {
+                    when { expression { params.ACTION == 'apply' && commitSha() } }
+                    steps {
+                        script {
+                            // Under the status-writer lock so the queue refresh job can't overwrite
+                            // "Running" with a stale "Queued".
+                            lock('smoke-test-queue-state') {
+                                postGitHubStatus('pending', 'Running', true)
+                            }
+                        }
+                    }
+                }
 
-                    // Generate S3 backend config (keeps versions.tf clean for manual local runs)
-                    writeFile file: 'backend.tf', text: """
+                stage('Pin Commit') {
+                    // Deploy an immutable branch name pointing at COMMIT_SHA, so pushes to the PR branch
+                    // during the run can't change what mozart/grq/factotum/metrics and `sds ci` clone.
+                    // Must come after Claim Commit (a duplicate must never create the ref).
+                    when { expression { params.ACTION == 'apply' && commitSha() } }
+                    steps {
+                        script {
+                            def name = pinBranchName()
+                            prQueue.withGitHub {
+                                prQueue.createPinnedRef(name, commitSha())
+                            }
+                            // Only set once the ref is confirmed ours, so cleanup never deletes a ref
+                            // that points somewhere else.
+                            env.PIN_BRANCH = name
+                            env.EFFECTIVE_PCM_BRANCH = name
+                            echo "Deploying ${commitSha()} via branch ${name} (PCM_BRANCH=${params.PCM_BRANCH} is informational)"
+                        }
+                    }
+                }
+
+                stage('Validate AWS Resources') {
+                    steps {
+                        script {
+                            // Security group IDs are sourced from the infra config file.
+                            // Validate they look like real sg-* IDs before proceeding.
+                            def sgVars = [
+                                'CLUSTER_SG': env.CLUSTER_SG,
+                                'PUBLIC_VERDI_SG': env.PUBLIC_VERDI_SG,
+                                'PRIVATE_VERDI_SG': env.PRIVATE_VERDI_SG,
+                            ]
+                            def missing = sgVars.findAll { k, v -> !v || !v.startsWith('sg-') }
+                            if (missing) {
+                                error("Invalid or missing security group IDs in ${env.INFRA_CONFIG}: ${missing.collect { k, v -> "${k}='${v ?: ''}'" }.join(', ')}. Expected sg-xxxxxxxx format.")
+                            }
+                            echo "Security groups: cluster=${env.CLUSTER_SG}, public=${env.PUBLIC_VERDI_SG}, private=${env.PRIVATE_VERDI_SG}"
+                        }
+                    }
+                }
+
+                stage('Generate Terraform Files') {
+                    steps {
+                        dir(TF_DIR) {
+                            // Copy SSH key to workspace so the path persists across builds.
+                            // On destroy, the key file already exists from the apply build —
+                            // only copy if missing (avoids requiring SSH_KEY_CRED_ID for destroy).
+                            sh """
+                                if [ ! -f "${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem" ]; then
+                                    cp "${SSH_KEY}" "${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
+                                    chmod 600 "${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
+                                fi
+                            """
+
+                            // Generate S3 backend config (keeps versions.tf clean for manual local runs)
+                            writeFile file: 'backend.tf', text: """
 terraform {
   backend "s3" {
     bucket = "${env.TF_STATE_BUCKET}"
@@ -170,8 +266,8 @@ terraform {
     region = "us-west-2"
   }
 }
-"""
-                    writeFile file: 'e2e.auto.tfvars', text: """
+        """
+                            writeFile file: 'e2e.auto.tfvars', text: """
 counter = "${env.COUNTER}"
 profile = "default"
 venue = "${params.VENUE}"
@@ -181,7 +277,7 @@ ops_password = "hysdsops"
 
 es_cluster_mode = true
 
-pcm_branch = "${params.PCM_BRANCH}"
+pcm_branch = "${env.EFFECTIVE_PCM_BRANCH}"
 pcm_commons_branch = "${params.PCM_COMMONS_BRANCH}"
 product_delivery_branch = "${params.PRODUCT_DELIVERY_BRANCH}"
 bach_api_branch = "${params.BACH_API_BRANCH}"
@@ -234,98 +330,107 @@ earthdata_uat_user = "${EARTHDATA_UAT_USR}"
 earthdata_uat_pass = "${EARTHDATA_UAT_PSW}"
 artifactory_fn_user = "${ARTIFACTORY_CREDS_USR}"
 artifactory_fn_api_key = "${ARTIFACTORY_CREDS_PSW}"
-"""
-                }
-            }
-        }
-
-        stage('Terraform Init') {
-            steps {
-                dir(TF_DIR) {
-                    sh 'terraform init -reconfigure'
-                }
-            }
-        }
-
-        stage('Purge Buckets') {
-            when {
-                allOf {
-                    expression { params.ACTION == 'apply' }
-                    expression { params.PURGE_BUCKETS == true }
-                }
-            }
-            steps {
-                script {
-                    def venue = params.VENUE
-                    def buckets = [
-                        "opera-dev-rs-fwd-${venue}",
-                        "opera-dev-lts-fwd-${venue}",
-                        "opera-dev-triage-fwd-${venue}",
-                        "opera-dev-cc-fwd-${venue}",
-                        "opera-dev-isl-fwd-${venue}",
-                        "opera-dev-osl-fwd-${venue}",
-                    ]
-                    for (bucket in buckets) {
-                        echo "Purging s3://${bucket}/"
-                        sh "aws s3 rm s3://${bucket}/ --recursive || true"
-                    }
-                }
-            }
-        }
-
-        stage('Terraform Apply') {
-            when { expression { params.ACTION == 'apply' } }
-            steps {
-                dir(TF_DIR) {
-                    sh 'terraform apply -auto-approve'
-                }
-            }
-        }
-
-        stage('Terraform Destroy') {
-            when { expression { params.ACTION == 'destroy' } }
-            steps {
-                dir(TF_DIR) {
-                    echo "Destroying cluster: venue=${params.VENUE}, counter=${env.COUNTER}"
-                    sh 'terraform destroy -auto-approve'
-                    sh "rm -f ${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
-                }
-            }
-        }
-
-        stage('Parse Test Results') {
-            when { expression { params.ACTION == 'apply' } }
-            steps {
-                dir(TF_DIR) {
-                    // Parse JUnit XML before the destroy decision so
-                    // currentBuild.currentResult reflects test outcomes.
-                    junit testResults: 'check_pcm_*.xml', allowEmptyResults: true
-                }
-            }
-        }
-
-        stage('Auto-Destroy') {
-            when {
-                allOf {
-                    expression { params.ACTION == 'apply' }
-                    expression {
-                        // Destroy if tests passed, or if KEEP_ON_FAILURE is disabled
-                        currentBuild.currentResult == 'SUCCESS' || !params.KEEP_ON_FAILURE
-                    }
-                }
-            }
-            steps {
-                dir(TF_DIR) {
-                    script {
-                        if (currentBuild.currentResult == 'SUCCESS') {
-                            echo "Smoke test passed — destroying cluster"
-                        } else {
-                            echo "Smoke test failed but KEEP_ON_FAILURE is disabled — destroying cluster"
+        """
                         }
                     }
-                    sh 'terraform destroy -auto-approve'
-                    sh "rm -f ${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
                 }
+
+                stage('Terraform Init') {
+                    steps {
+                        dir(TF_DIR) {
+                            sh 'terraform init -reconfigure'
+                        }
+                        script {
+                            // From here on there may be state to destroy (fallback destroy in cleanup).
+                            env.TF_INITIALIZED = 'true'
+                        }
+                    }
+                }
+
+                stage('Purge Buckets') {
+                    when {
+                        allOf {
+                            expression { params.ACTION == 'apply' }
+                            expression { params.PURGE_BUCKETS == true }
+                        }
+                    }
+                    steps {
+                        script {
+                            def venue = params.VENUE
+                            def buckets = [
+                                "opera-dev-rs-fwd-${venue}",
+                                "opera-dev-lts-fwd-${venue}",
+                                "opera-dev-triage-fwd-${venue}",
+                                "opera-dev-cc-fwd-${venue}",
+                                "opera-dev-isl-fwd-${venue}",
+                                "opera-dev-osl-fwd-${venue}",
+                            ]
+                            for (bucket in buckets) {
+                                echo "Purging s3://${bucket}/"
+                                sh "aws s3 rm s3://${bucket}/ --recursive || true"
+                            }
+                        }
+                    }
+                }
+
+                stage('Terraform Apply') {
+                    when { expression { params.ACTION == 'apply' } }
+                    steps {
+                        dir(TF_DIR) {
+                            sh 'terraform apply -auto-approve'
+                        }
+                    }
+                }
+
+                stage('Terraform Destroy') {
+                    when { expression { params.ACTION == 'destroy' } }
+                    steps {
+                        dir(TF_DIR) {
+                            echo "Destroying cluster: venue=${params.VENUE}, counter=${env.COUNTER}"
+                            sh 'terraform destroy -auto-approve'
+                            script { env.CLUSTER_DESTROYED = 'true' }
+                            sh "rm -f ${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
+                        }
+                    }
+                }
+
+                stage('Parse Test Results') {
+                    when { expression { params.ACTION == 'apply' } }
+                    steps {
+                        dir(TF_DIR) {
+                            // Parse JUnit XML before the destroy decision so
+                            // currentBuild.currentResult reflects test outcomes.
+                            junit testResults: 'check_pcm_*.xml', allowEmptyResults: true
+                        }
+                    }
+                }
+
+                stage('Auto-Destroy') {
+                    when {
+                        allOf {
+                            expression { params.ACTION == 'apply' }
+                            expression {
+                                // Destroy if tests passed, or if KEEP_ON_FAILURE is disabled
+                                currentBuild.currentResult == 'SUCCESS' || !params.KEEP_ON_FAILURE
+                            }
+                        }
+                    }
+                    steps {
+                        dir(TF_DIR) {
+                            script {
+                                if (currentBuild.currentResult == 'SUCCESS') {
+                                    echo "Smoke test passed — destroying cluster"
+                                } else {
+                                    echo "Smoke test failed but KEEP_ON_FAILURE is disabled — destroying cluster"
+                                }
+                            }
+                            sh 'terraform destroy -auto-approve'
+                            script { env.CLUSTER_DESTROYED = 'true' }
+                            sh "rm -f ${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
+                        }
+                    }
+                }
+
             }
         }
     }
@@ -338,10 +443,47 @@ artifactory_fn_api_key = "${ARTIFACTORY_CREDS_PSW}"
             }
         }
 
-        unsuccessful {
-            // Runs on failure, aborted, or unstable — any non-success outcome
+        // GitHub status (only for ACTION=apply with COMMIT_SHA, and never for a duplicate).
+        // NOT_BUILT (duplicate) posts nothing.
+        success  { script { postGitHubStatus('success', 'Smoke test passed') } }
+        unstable { script { postGitHubStatus('failure', 'Smoke test assertions failed') } }
+        failure  { script { postGitHubStatus('failure', 'Smoke test pipeline failed') } }
+        aborted  { script { postGitHubStatus('error', 'Smoke test aborted') } }
+
+        cleanup {
             script {
-                if (params.ACTION == 'apply' && env.COUNTER) {
+                // 1. Fallback destroy. A timeout or a failed stage (e.g. terraform apply erroring
+                //    after creating resources) skips Auto-Destroy, but post still runs.
+                if (params.ACTION == 'apply' && !params.KEEP_ON_FAILURE && !env.DUPLICATE &&
+                        env.TF_INITIALIZED && !env.CLUSTER_DESTROYED) {
+                    echo "Auto-Destroy did not run and KEEP_ON_FAILURE is disabled — fallback destroy"
+                    dir(TF_DIR) {
+                        try {
+                            sh 'terraform destroy -auto-approve'
+                            env.CLUSTER_DESTROYED = 'true'
+                            sh "rm -f ${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
+                        } catch (e) {
+                            // The GitHub status already reflects the test; the red build flags the
+                            // leftover cluster for manual cleanup.
+                            echo "Fallback destroy failed: ${e}"
+                            currentBuild.result = 'FAILURE'
+                        }
+                    }
+                }
+
+                // 2. Delete the pinned branch, but only once the cluster is gone: a kept-alive
+                //    cluster may re-clone it while debugging.
+                if (env.PIN_BRANCH && env.CLUSTER_DESTROYED) {
+                    try {
+                        prQueue.withGitHub { prQueue.deleteRef(env.PIN_BRANCH) }
+                    } catch (e) {
+                        echo "WARNING: could not delete branch ${env.PIN_BRANCH} (harmless, prune by hand): ${e}"
+                    }
+                }
+
+                // 3. Report a cluster that is still up.
+                if (params.ACTION == 'apply' && env.COUNTER && env.TF_INITIALIZED &&
+                        !env.CLUSTER_DESTROYED && !env.DUPLICATE) {
                     // Save counter for destroy reference
                     writeFile file: "${TF_DIR}/COUNTER.txt", text: "${env.COUNTER}\n"
                     archiveArtifacts artifacts: "${TF_DIR}/COUNTER.txt", allowEmptyArchive: true
@@ -355,19 +497,50 @@ Counter: ${env.COUNTER}
 State:   s3://${env.TF_STATE_BUCKET}/${env.TF_STATE_KEY}
 
 To destroy this cluster, run this pipeline with:
-  ACTION  = destroy
-  COUNTER = ${env.COUNTER}
-  VENUE   = ${params.VENUE}
+  ACTION     = destroy
+  COUNTER    = ${env.COUNTER}
+  VENUE      = ${params.VENUE}${env.PIN_BRANCH ? "\n  COMMIT_SHA = ${commitSha()}   (also deletes branch ${env.PIN_BRANCH})" : ''}
 ============================================================
 """
                 }
             }
-        }
-
-        cleanup {
+            // 4. Must stay after the destroy above, which needs these files.
             dir(TF_DIR) {
                 sh 'rm -f e2e.auto.tfvars backend.tf'
             }
         }
+    }
+}
+
+// Trimmed COMMIT_SHA, or '' for a standalone run.
+def commitSha() {
+    return (params.COMMIT_SHA ?: '').trim()
+}
+
+// No '/': the name is used in docker tags and file paths.
+def pinBranchName() {
+    return "smoke-test-${commitSha().substring(0, 12)}".toString()
+}
+
+// Post this build's result as the jenkins/smoke-test-e2e commit status.
+// No-op unless ACTION=apply with a valid COMMIT_SHA and not a duplicate (a destroy run must
+// never post "passed"). Best effort unless strict: a failed post only logs a warning.
+def postGitHubStatus(String state, String description, boolean strict = false) {
+    if (params.ACTION != 'apply' || !(commitSha() ==~ /[0-9a-f]{40}/) || env.DUPLICATE) {
+        return
+    }
+    try {
+        int code = 0
+        prQueue.withGitHub {
+            code = prQueue.postStatus(commitSha(), state, description, env.BUILD_URL)
+        }
+        if (code != 201) {
+            error("GitHub status post returned HTTP ${code}")
+        }
+    } catch (e) {
+        if (strict) {
+            throw e
+        }
+        echo "WARNING: could not post GitHub status '${state}: ${description}': ${e}"
     }
 }

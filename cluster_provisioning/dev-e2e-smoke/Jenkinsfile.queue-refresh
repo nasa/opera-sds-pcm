@@ -1,0 +1,62 @@
+// Smoke-test queue refresh. Jenkins job: smoke-tests/smoke-test-queue.
+//
+// Lightweight; never dispatches and never holds the cluster. Every ~5 min it:
+//   - posts/updates "Queued — N ahead" statuses on waiting PR head SHAs (the poller is blocked
+//     for ~1 hr per test, so it can't keep these current)
+//   - publishes the "Smoke Test Queue" page (HTML Publisher) and queue.json
+//
+// Queue order comes from pr_queue.groovy, the same code the poller dispatches from.
+
+pipeline {
+    agent any   // seconds per run; briefly takes 1 of the 4 executors. If all are busy it waits,
+                // and the page footer's timestamp shows how stale the page is.
+
+    options {
+        disableConcurrentBuilds()                         // overlapping refreshes would race each other
+        buildDiscarder(logRotator(numToKeepStr: '20'))    // runs ~288x/day; keep history small
+        timeout(time: 5, unit: 'MINUTES')
+        timestamps()
+    }
+
+    triggers { cron('H/5 * * * *') }
+
+    stages {
+        stage('Refresh queue') {
+            steps {
+                // Status-writer lock: dev-e2e-smoke posts "Running" under the same lock, so a
+                // refresh can't overwrite it with a stale "Queued". compute() reads statuses
+                // under the lock, so the classification is current when we write.
+                lock(resource: 'smoke-test-queue-state') {
+                    script {
+                        def prQueue = load 'cluster_provisioning/dev-e2e-smoke/pr_queue.groovy'
+                        // HTML Publisher URL-encodes spaces in the report name as _20.
+                        def queuePageUrl = "${env.JOB_URL}Smoke_20Test_20Queue/"
+                        def q = null
+                        int posted = 0
+                        prQueue.withGitHub {
+                            q = prQueue.compute()
+                            posted = prQueue.syncQueuedStatuses(q, queuePageUrl)
+                        }
+                        echo "Queue: ${q.summaryLine} (${posted} status update(s))"
+
+                        // Own directory: publishHTML copies all of reportDir.
+                        dir('queue-page') {
+                            writeJSON file: 'queue.json', json: q, pretty: 2
+                            writeFile file: 'index.html', text: prQueue.renderHtml(q, env.BUILD_NUMBER, env.BUILD_URL)
+                            archiveArtifacts artifacts: 'queue.json'
+                        }
+                        publishHTML(target: [
+                            reportName           : 'Smoke Test Queue',
+                            reportDir            : 'queue-page',
+                            reportFiles          : 'index.html',
+                            keepAll              : false,
+                            alwaysLinkToLastBuild: true,
+                            allowMissing         : false,
+                        ])
+                        currentBuild.description = q.summaryLine
+                    }
+                }
+            }
+        }
+    }
+}

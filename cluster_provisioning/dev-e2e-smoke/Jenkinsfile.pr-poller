@@ -1,0 +1,115 @@
+// Smoke-test PR poller (dispatcher). Jenkins job: smoke-tests/smoke-test-pr-poller.
+//
+// The single scheduler for the PR-gating slot. Each run computes the queue of eligible,
+// untested PR head SHAs (shared logic in pr_queue.groovy), picks ONE, and runs dev-e2e-smoke
+// on it with wait: true, blocking until it finishes. With disableConcurrentBuilds(), cron
+// triggers that fire meanwhile merge into one queued poller run, so there is one PR cluster at a
+// time and superseded commits are never built (the SHA is chosen when the slot is free).
+//
+// This job never posts "Queued" statuses; the queue refresh job (Jenkinsfile.queue-refresh) does.
+// "Running" and the final result are posted by dev-e2e-smoke itself.
+//
+// Jenkins polls GitHub (outbound only): nothing in GitHub needs to reach Jenkins.
+
+pipeline {
+    agent none      // the hour-long `build` wait must not hold one of the 4 executors
+
+    options {
+        disableConcurrentBuilds()   // one poller at a time -> one PR cluster at a time
+        buildDiscarder(logRotator(numToKeepStr: '50'))
+        timestamps()
+    }
+
+    triggers { cron('H/10 * * * *') }
+
+    environment {
+        SMOKE_TEST_JOB = 'smoke-tests/dev-e2e-smoke'
+
+        // ---- Fixed dev-e2e-smoke parameters for PR runs ------------------------------------
+        // TODO(admin setup): fill these in before enabling the job. The poller refuses to
+        // dispatch while any value still starts with '<'. Confirm them first with one manual
+        // dev-e2e-smoke build using exactly these values.
+        DISPATCH_VENUE                   = 'ci'   // lowercase: becomes part of bucket/resource names
+        DISPATCH_JENKINS_API_USER        = '<service account user>'
+        DISPATCH_SSH_KEY_CRED_ID         = '<ssh key credential id>'
+        DISPATCH_JENKINS_API_KEY_CRED_ID = '<jenkins api key credential id>'
+        DISPATCH_AWS_KEYPAIR_NAME        = 'pcmdev'   // must match DISPATCH_SSH_KEY_CRED_ID
+    }
+
+    stages {
+        stage('Select PR') {
+            agent any   // seconds; only runs between tests (see disableConcurrentBuilds above)
+            steps {
+                script {
+                    def placeholders = ['DISPATCH_VENUE', 'DISPATCH_JENKINS_API_USER', 'DISPATCH_SSH_KEY_CRED_ID',
+                                        'DISPATCH_JENKINS_API_KEY_CRED_ID', 'DISPATCH_AWS_KEYPAIR_NAME']
+                    for (name in placeholders) {
+                        def value = env."${name}"
+                        if (!value || value.startsWith('<')) {
+                            error("${name} is not configured in Jenkinsfile.pr-poller (value '${value}')")
+                        }
+                    }
+
+                    def prQueue = load 'cluster_provisioning/dev-e2e-smoke/pr_queue.groovy'
+                    def selected = null
+                    def q = null
+                    prQueue.withGitHub {
+                        q = prQueue.compute()
+                        echo "Queue: ${q.summaryLine}"
+                        for (e in q.queued) {
+                            if (e.retry) {
+                                // Remove the label BEFORE dispatch. If it can't be removed, never
+                                // dispatch via retry: it would re-run every cycle.
+                                def code = prQueue.removeRetryLabel(e.number)
+                                if (code != 200 && code != 404) {
+                                    unstable("Could not remove the smoke-test-retry label from #${e.number} (HTTP ${code}); skipping its retry")
+                                    continue
+                                }
+                            }
+                            selected = e
+                            break
+                        }
+                    }
+
+                    if (selected) {
+                        env.SELECTED_SHA = selected.sha
+                        env.SELECTED_BRANCH = selected.branch
+                        env.SELECTED_LABEL = prQueue.entryLabel(selected)
+                        currentBuild.description = "▶ ${env.SELECTED_LABEL}${selected.retry ? ' (retry)' : ''}"
+                        echo "Selected ${env.SELECTED_LABEL} (branch ${selected.branch}, ${selected.ahead} ahead, queued since ${selected.queuedSince})"
+                    } else {
+                        currentBuild.description = q.running ? "idle (running: ${q.running.size()})" : 'idle'
+                        echo 'Nothing to test'
+                    }
+                }
+            }
+        }
+
+        stage('Run smoke test') {
+            when { expression { env.SELECTED_SHA != null } }
+            // No agent: `build` is a flyweight step, so the hour-long wait uses no executor.
+            steps {
+                script {
+                    def run = build job: env.SMOKE_TEST_JOB, wait: true, propagate: false, parameters: [
+                        string(name: 'ACTION', value: 'apply'),
+                        string(name: 'PCM_BRANCH', value: env.SELECTED_BRANCH),  // informational; the SHA is pinned
+                        string(name: 'COMMIT_SHA', value: env.SELECTED_SHA),
+                        booleanParam(name: 'KEEP_ON_FAILURE', value: false),
+                        booleanParam(name: 'PURGE_BUCKETS', value: false),       // buckets are shared by every cluster on the venue
+                        string(name: 'VENUE', value: env.DISPATCH_VENUE),
+                        string(name: 'JENKINS_API_USER', value: env.DISPATCH_JENKINS_API_USER),
+                        // Job-level Credentials Parameters on dev-e2e-smoke; pass explicitly rather
+                        // than relying on the job's defaults.
+                        credentials(name: 'SSH_KEY_CRED_ID', value: env.DISPATCH_SSH_KEY_CRED_ID),
+                        credentials(name: 'JENKINS_API_KEY_CRED_ID', value: env.DISPATCH_JENKINS_API_KEY_CRED_ID),
+                        string(name: 'AWS_KEYPAIR_NAME', value: env.DISPATCH_AWS_KEYPAIR_NAME),
+                        // PCM_COMMONS_BRANCH, PRODUCT_DELIVERY_BRANCH, BACH_*, LAMBDA_PACKAGE_RELEASE stay
+                        // at their 'develop' defaults: only opera-sds-pcm is under test.
+                    ]
+                    currentBuild.description = "▶ ${env.SELECTED_LABEL} → ${run.result} (#${run.number})"
+                    echo "${env.SMOKE_TEST_JOB} #${run.number} finished: ${run.result} (${run.absoluteUrl})"
+                }
+            }
+        }
+    }
+}
