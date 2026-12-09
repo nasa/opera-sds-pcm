@@ -94,7 +94,14 @@ def run():
 def create_body(rtc_granule_ids):
     body = get_body(match_all=False)
     body["size"] = len(rtc_granule_ids)
-    body["query"]["bool"]["filter"] = [{"terms": {"granule_id.keyword": rtc_granule_ids}}]
+    # template-built catalogs map granule_id as keyword; dynamically mapped ones as text with a .keyword subfield
+    body["query"]["bool"]["filter"] = [{"bool": {
+        "should": [
+            {"terms": {"granule_id": rtc_granule_ids}},
+            {"terms": {"granule_id.keyword": rtc_granule_ids}},
+        ],
+        "minimum_should_match": 1,
+    }}]
     return body
 
 
