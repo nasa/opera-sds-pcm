@@ -3,11 +3,10 @@
 import logging
 from datetime import datetime, timedelta, UTC
 
-from opensearchpy import helpers
-
 from dist_s1.dataset_util import create_ds_dataset_json, write_ds_dataset_json, write_ds_met_json, create_dataset
 from opera_commons.es_connection import get_grq_es
 from util.grq_client import get_body
+from util.opensearch_helpers import pit_scan
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +17,11 @@ def fix_batch_id(batch_id):
     batch_id_split = batch_id.split("_")
     batch_id = f'{batch_id_split[0].removeprefix("p")}_{batch_id_split[1]}_{batch_id_split[2]}_{batch_id_split[3].removeprefix("a")}'
     return batch_id
+
+
+def to_historical_batch_id(batch_id):
+    tile_id, agn, satellite, aci = fix_batch_id(batch_id).split("_")
+    return f"p{tile_id}_{agn}_{satellite}_a{aci}"
 
 
 def upsert_state_config(
@@ -63,6 +67,7 @@ def upsert_state_config(
 
         "actual_burst_count": len(rtc_granule_ids),
         "expected_burst_count": expected_burst_count,  # see DIST-S1 lookup DB
+        "is_complete": expected_burst_count <= len(rtc_granule_ids),  # all expected bursts present
 
         "creation_timestamp": now,  # insert time
         "last_modified_timestamp": now,  # upsert time
@@ -86,19 +91,31 @@ def upsert_state_config(
         dataset_dir = create_dataset(dataset_id=dataset_id, ds_dataset_json=ds_dataset_json_path, ds_met_json=ds_met_json_path, dataset_type="DIST_S1-FWD-STATE-CONFIG")
         return
 
-    # Scripted upsert: if exists, merge rtc_granule_ids and update timestamps
+    # Scripted upsert: if exists, merge rtc_granule_ids and update timestamps. dedupe.
     script = {
         "source": """
-            def existing = ctx._source.metadata.rtc_granule_ids;
-            for (id in params.new_ids) {
-                if (!existing.contains(id)) {
-                    existing.add(id);
+            String burstAcqKey(String id) {
+                def p = id.splitOnToken('_');
+                if (p.length < 5) { return id; }
+                return p[0] + '_' + p[1] + '_' + p[2] + '_' + p[3] + '_' + p[4];
+            }
+            void keepLatest(Map keyToIdMap, String id) {
+                String k = burstAcqKey(id);
+                if (!keyToIdMap.containsKey(k) || id.compareTo(keyToIdMap.get(k)) > 0) {
+                    keyToIdMap.put(k, id);
                 }
             }
-            ctx._source.metadata.rtc_granule_ids = existing;
+
+            Map keyToIdMap = new LinkedHashMap();
+            for (id in ctx._source.metadata.rtc_granule_ids) { keepLatest(keyToIdMap, id); }
+            for (id in params.new_ids) { keepLatest(keyToIdMap, id); }
+
+            ctx._source.metadata.rtc_granule_ids = new ArrayList(keyToIdMap.values());
+            ctx._source.metadata.actual_burst_count = keyToIdMap.size();
             ctx._source.metadata.last_modified_timestamp = params.now;
             ctx._source.metadata.grace_period_expiry = params.grace_expiry;
-            ctx._source.metadata.actual_burst_count = existing.size();
+            def expected = ctx._source.metadata.expected_burst_count;
+            ctx._source.metadata.is_complete = expected != null && keyToIdMap.size() >= expected;
         """,
         "lang": "painless",
         "params": {
@@ -158,6 +175,39 @@ def query_state_config(batch_id: str) -> dict | None:
     return result["hits"]["hits"][0]["_source"]
 
 
+def query_evaluateable_state_configs() -> list[dict]:
+    grq_es = get_grq_es()
+    body = {
+        "query": {
+            "bool": {
+                "must": [{"term": {"metadata.status.keyword": "NULL"}}],
+                "filter": [
+                    {
+                        "script": {
+                            "script": {
+                                "lang": "painless",
+                                # prefer is_complete if exists.
+                                "source": """
+                                    if (doc.containsKey('metadata.is_complete') && doc['metadata.is_complete'].size() > 0) {
+                                        return doc['metadata.is_complete'].value;
+                                    }
+                                    return doc['metadata.actual_burst_count'].size() > 0
+                                        && doc['metadata.expected_burst_count'].size() > 0
+                                        && doc['metadata.actual_burst_count'].value >= doc['metadata.expected_burst_count'].value;
+                                """
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    }
+
+    results = list(pit_scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body,
+                            size=1_000, keep_alive="2m"))
+    return [hit["_source"] for hit in results]
+
+
 def query_submittable_null_state_configs(tile_id=None) -> list[dict]:
     """
     Query state-configs where is_submittable=True AND status='NULL'.
@@ -179,8 +229,7 @@ def query_submittable_null_state_configs(tile_id=None) -> list[dict]:
     if tile_id:
         body["query"]["bool"]["must"].append({"term": {"metadata.tile_id.keyword": tile_id}})
 
-    results = list(helpers.scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body,
-                                size=1_000, clear_scroll=True, scroll="2m"))
+    results = list(pit_scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body, size=1_000, keep_alive="2m"))
     return [hit["_source"] for hit in results]
 
 
@@ -198,8 +247,7 @@ def query_expired_state_configs(now_iso: str) -> list[dict]:
             }
         },
     }
-    results = list(helpers.scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body,
-                                size=1_000, clear_scroll=True, scroll="2m"))
+    results = list(pit_scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body, size=1_000, keep_alive="2m"))
     return [hit["_source"] for hit in results]
 
 
@@ -216,8 +264,7 @@ def query_state_configs_by_tile(tile_id: str) -> list[dict]:
         },
         "sort": [{"metadata.aci": {"order": "asc", "unmapped_type" : "integer"}}],  # TODO chrisjrd: remove after index template integration
     }
-    results = list(helpers.scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body,
-                                size=1_000, clear_scroll=True, scroll="2m"))
+    results = list(pit_scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body, size=1_000, keep_alive="2m"))
     return [hit["_source"] for hit in results]
 
 
@@ -235,8 +282,7 @@ def query_state_configs_by_tile_agn(tile_id: str, agn: int) -> list[dict]:
         },
         "sort": [{"metadata.aci": {"order": "asc", "unmapped_type" : "integer"}}],  # TODO chrisjrd: remove after index template integration
     }
-    results = list(helpers.scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body,
-                                size=1_000, clear_scroll=True, scroll="2m"))
+    results = list(pit_scan(grq_es.es, index=FWD_STATE_CONFIG_INDEX, query=body, size=1_000, keep_alive="2m"))
     return [hit["_source"] for hit in results]
 
 

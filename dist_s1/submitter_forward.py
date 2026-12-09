@@ -84,6 +84,9 @@ def evaluate(filter_tile_id):
     for tile_id in submittable_tile_ids:
         logger.info(f"{tile_id=}")
         tile_state_configs = [sc["metadata"] for sc in dao.query_state_configs_by_tile(tile_id)]
+        if any(sc["status"] == "PENDING" for sc in tile_state_configs):
+            logger.info(f"Skipping {tile_id}: PENDING")
+            continue
         tile_to_state_configs[tile_id].extend(tile_state_configs)
     for t in tile_to_state_configs:
         tile_to_state_configs[t].sort(key=lambda sc: (sc["aci"], sc["agn"]))
@@ -104,8 +107,8 @@ def evaluate(filter_tile_id):
                         results["tiles_gapped"] = [t]
                     break
             except:
-                logger.exception(f"Error while determining if pair is disjoin. Tile will not be excluded. {pair=}")
-                continue
+                logger.exception(f"Unreachable Error while determining if pair is disjoint. Tile will be excluded. {pair=}")
+                del tile_to_state_configs[t]
             else:
                 logger.debug("No errors while performing gap check.")
     results["tiles_gapless"] = list(tile_to_state_configs.keys())
@@ -157,11 +160,27 @@ def evaluate(filter_tile_id):
         aci = sc["aci"]
 
         tile_id = sc["tile_id"]
-        logger.info(f"Submitting download job for oldest NULL batch in {tile_id}: {batch_id}")
 
         # read DIST-S1 lookup DB
         dist_products, bursts_to_products, product_to_bursts, _ = localize_dist_burst_db()
-        download_job_submitter = DownloadJobSubmitter(logger=logger, dist_dependency=DistDependency(logger, dist_products, bursts_to_products, product_to_bursts, settings), es_conn=RTCForDistProductCatalog(logger), settings=settings)
+        dist_dependency = DistDependency(logger, dist_products, bursts_to_products, product_to_bursts, settings, proc_mode="forward")
+
+        # historical and forward state-configs overlap at the seam. never produce a batch twice.
+        existing_product = dist_dependency.find_existing_product(batch_id)
+        if existing_product is not None:
+            dist_s1_product_id = existing_product["_source"]["id"]
+            logger.info(f"Skipping {tile_id}: DIST-S1 product already exists for {batch_id}. Marking COMPLETED. {dist_s1_product_id=}")
+            dao.update_state_config_fields(batch_id, status="COMPLETED", dist_s1_product_id=dist_s1_product_id)
+            results.setdefault("tiles_product_exists", []).append(tile_id)
+            continue
+        active_job = dist_dependency.find_active_job(batch_id)
+        if active_job is not None:
+            logger.info(f'Skipping {tile_id}: job already in progress for {batch_id}. {active_job["_source"]["job_id"]=}')
+            results.setdefault("tiles_job_active", []).append(tile_id)
+            continue
+
+        logger.info(f"Submitting download job for oldest NULL batch in {tile_id}: {batch_id}")
+        download_job_submitter = DownloadJobSubmitter(logger=logger, dist_dependency=dist_dependency, es_conn=RTCForDistProductCatalog(logger), settings=settings)
         batch_id_to_current_urls_map = {sc["download_batch_id"]: sc["current_urls"]}
         batch_id_to_baseline_urls_map = {sc["download_batch_id"]: sc["baseline_urls"]}
         download_job_ids = download_job_submitter.submit_download_jobs(
@@ -169,7 +188,11 @@ def evaluate(filter_tile_id):
             batch_id_to_baseline_urls=batch_id_to_baseline_urls_map,
             query_timerange=None
         )  # TODO chrisjrd: test no query timerange as param appears redundant
-        download_job_id = first(download_job_ids)
+        download_job_id = first(download_job_ids, None)
+        if not download_job_id:
+            logger.info(f"Skipping {tile_id}: immediate previous DIST-S1 product not published yet")
+            results.setdefault("tiles_prior_missing", []).append(tile_id)
+            continue
         logger.info(f"Submitted download job: {download_job_id}")
         if "tile_to_download_job" in results:
             results["tile_to_download_job"][tile_id] = download_job_id
