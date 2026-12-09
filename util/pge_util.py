@@ -732,11 +732,17 @@ def simulate_disp_ni_run(runconfig: Dict, pge_config: Dict, input_dir: Path, out
     Writes the outputs the DISP-NI PGE would make from this run's inputs, named as the PGE names them
     (opera-sds-pge DispNIExecutor) after what the disp-nisar SAS makes:
 
-      - one product (.nc, .iso.xml, _BROWSE.png) per secondary date. A k-set without compressed GSLCs is
-        referenced to its first GSLC, so it has one product fewer than GSLCs; one with compressed GSLCs is
-        referenced to the latest of them and has a product per GSLC
-      - with save_compressed_slc, a compressed GSLC of the k-set's GSLCs, referenced to the last of them
-      - the run's log and catalog metadata (the DISP-NI runconfig disables QA, so there is no QA log)
+      - historical: one product (.nc, .iso.xml, _BROWSE.png) per secondary date. A k-set without compressed
+        GSLCs is referenced to its first GSLC, so it has one product fewer than GSLCs; one with compressed GSLCs
+        is referenced to the latest of them and has a product per GSLC
+      - forward: one product, for the newest GSLC. With compressed GSLCs it is referenced to the latest of them;
+        without, to the GSLC before the newest, as in ADT's forward sample (6 GSLCs, no compressed GSLC, one
+        product 20260107_20260119 and a compressed GSLC)
+      - with save_compressed_slc, a compressed GSLC of the GSLCs the job was given, referenced to the last of
+        them. A forward job's GSLCs start after the latest compressed GSLC's last date, since the precondition
+        drops the one dated on it
+      - the run's log and catalog metadata (the DISP-NI runconfig disables QA, so there is no QA log). The
+        catalog lists the job's inputs and ancillaries, as the PGE's does, so a test can check what a job got
 
     Both references follow from ADT's algorithm parameters making compressed GSLCs last_per_ministack.
     """
@@ -763,9 +769,13 @@ def simulate_disp_ni_run(runconfig: Dict, pge_config: Dict, input_dir: Path, out
     name_fields = dict(mode=mode, frame_id=f"{int(runconfig['processing']['frame_id']):05d}", pol=pol,
                        creation_ts=get_time_for_filename())
 
+    forward = runconfig['processing'].get('product_type') == 'DISP_NISAR_FORWARD'
+
     if compressed_gslcs:
         ref_datetime = get_disp_ni_compressed_gslc_reference_time(input_dir / compressed_gslcs[-1])
-        sec_datetimes = sensing_starts
+        sec_datetimes = sensing_starts[-1:] if forward else sensing_starts
+    elif forward:
+        ref_datetime, sec_datetimes = sensing_starts[-2:][0], sensing_starts[-1:] if len(sensing_starts) > 1 else []
     else:
         ref_datetime, sec_datetimes = sensing_starts[0], sensing_starts[1:]
 
@@ -793,8 +803,21 @@ def simulate_disp_ni_run(runconfig: Dict, pge_config: Dict, input_dir: Path, out
                 datetime.strptime(sensing_starts[-1], '%Y%m%dT%H%M%S').strftime('%Y-%m-%dT%H:%M:%S.%f'))
 
     ancillary_name = pge_config['ancillary_base_name'].format(product_version=product_version, **name_fields)
-    for extension in ('catalog.json', 'log'):
-        write_simulated_output(os.path.join(output_dir, f'{ancillary_name}.{extension}'))
+    write_simulated_output(os.path.join(output_dir, f'{ancillary_name}.log'))
+
+    # The PGE's catalog metadata names its input files and its ancillary files, basenames only
+    ancillary_names = []
+    for value in runconfig['dynamic_ancillary_file_group'].values():
+        ancillary_names.extend(value if isinstance(value, list) else [value])
+    catalog_file = os.path.join(output_dir, f'{ancillary_name}.catalog.json')
+    logger.info(f'Simulating output {catalog_file}')
+    with open(catalog_file, 'w') as outfile:
+        json.dump({
+            "PGE_Version": "sim-pge-0.0.0",
+            "SAS_Version": "sim-sas-0.0.0",
+            "Input_Files": sorted(input_names),
+            "Ancillary_Files": [os.path.basename(str(name)) for name in ancillary_names if name],
+        }, outfile)
 
 
 def get_disp_ni_compressed_gslc_reference_time(compressed_gslc: Path) -> str:

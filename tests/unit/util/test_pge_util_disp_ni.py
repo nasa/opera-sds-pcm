@@ -38,7 +38,8 @@ def gunw(reference, secondary, mode_pol="4000_SH"):
             f"{sec_start}_{sec_start}_P05023_N_P_J_001.h5")
 
 
-def runconfig(k_set, compressed_gslcs=(), with_gunws=True, save_compressed_slc=True):
+def runconfig(k_set, compressed_gslcs=(), with_gunws=True, save_compressed_slc=True,
+              product_type="DISP_NISAR_HISTORICAL"):
     """The runconfig the wrapper hands the PGE: inputs at their in-container paths, GSLCs first."""
     def in_container(name):
         return f"/home/mamba/input_dir/{name}"
@@ -52,7 +53,7 @@ def runconfig(k_set, compressed_gslcs=(), with_gunws=True, save_compressed_slc=T
             "gunw_files": [in_container(gunw(a, b)) for a, b in zip(k_set, k_set[1:])] if with_gunws else None,
         },
         "product_path_group": {"product_version": "0.1", "save_compressed_slc": save_compressed_slc},
-        "processing": {"frame_id": 26410},
+        "processing": {"frame_id": 26410, "product_type": product_type},
     }
 
 
@@ -101,7 +102,9 @@ def test_the_first_k_set_outputs_what_the_pge_did(job, ts):
     ]
     assert names == sorted(expected)
     catalog = json.loads((job.output_dir / f"OPERA_L3_DISP-NI_4000_26410_SH_v0.1_{ts}Z.catalog.json").read_text())
-    assert set(catalog) == {"PGE_Version", "SAS_Version"}
+    assert set(catalog) == {"PGE_Version", "SAS_Version", "Input_Files", "Ancillary_Files"}
+    assert catalog["Input_Files"] == sorted(gslc(*g) for g in K_SET_1)
+    assert catalog["Ancillary_Files"] == [gunw(a, b) for a, b in zip(K_SET_1, K_SET_1[1:])]
 
 
 def test_a_later_k_set_is_referenced_to_the_compressed_gslc_of_the_k_set_before_it(job, ts, tmp_path):
@@ -160,3 +163,74 @@ def test_a_compressed_gslc_without_a_start_time_is_taken_at_its_reference_date(j
     names = job(runconfig(K_SET_2, compressed_gslcs=[compressed.name]), inputs=[compressed])
 
     assert {p.split("_")[6] for p in products(names)} == {"20251226T000000Z"}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Forward runs: one product, for the newest date
+# ---------------------------------------------------------------------------------------------------------------
+
+def forward_runconfig(window, compressed_gslcs=(), **kwargs):
+    return runconfig(window, compressed_gslcs=compressed_gslcs, product_type="DISP_NISAR_FORWARD", **kwargs)
+
+
+@pytest.fixture
+def k_set_1_compressed(job, tmp_path):
+    """The compressed GSLC of k-set 1, as an earlier job published it."""
+    job(runconfig(K_SET_1))
+    produced = next(job.output_dir.glob("*.h5"))
+    kept = tmp_path / produced.name
+    kept.write_bytes(produced.read_bytes())
+    return kept
+
+
+def test_a_forward_run_with_a_compressed_gslc_makes_one_product_for_the_newest_gslc(job, ts, k_set_1_compressed):
+    # The window of date 11: dates 7-11 without the one the compressed GSLC ends on, as the precondition leaves it
+    window = K_SET_2[:2]
+
+    names = job(forward_runconfig(window, compressed_gslcs=[k_set_1_compressed.name], save_compressed_slc=False),
+                inputs=[k_set_1_compressed])
+
+    assert products(names) == ["OPERA_L3_DISP-NI_4000_26410_SH_20251226T155043Z_20260119T155044Z_v0.1_" + ts + "Z"]
+    assert not [n for n in names if n.endswith(".h5")], "only the group's last date saves a compressed GSLC"
+
+
+def test_a_forward_run_on_a_groups_kth_date_also_saves_a_compressed_gslc_of_its_gslcs(job, ts, k_set_1_compressed):
+    names = job(forward_runconfig(K_SET_2, compressed_gslcs=[k_set_1_compressed.name]),
+                inputs=[k_set_1_compressed])
+
+    assert products(names) == [f"OPERA_L3_DISP-NI_4000_26410_SH_20251226T155043Z_20260224T155046Z_v0.1_{ts}Z"]
+    assert f"OPERA_L2_COMPRESSED-GSLC-NI_4000_26410_SH_20260224T000000Z_20260107T000000Z_20260224T000000Z_" \
+           f"{ts}Z_v1.0.h5" in names
+
+
+def test_a_forward_run_with_no_compressed_gslc_is_referenced_to_the_gslc_before_the_newest(job, ts):
+    # ADT's forward sample: GSLCs and no compressed GSLC give one product named for the last two dates
+    names = job(forward_runconfig(K_SET_1))
+
+    assert products(names) == [f"OPERA_L3_DISP-NI_4000_26410_SH_20251214T155042Z_20251226T155043Z_v0.1_{ts}Z"]
+    assert f"OPERA_L2_COMPRESSED-GSLC-NI_4000_26410_SH_20251226T000000Z_20251108T000000Z_20251226T000000Z_" \
+           f"{ts}Z_v1.0.h5" in names
+
+
+def test_a_forward_run_with_a_single_gslc_and_no_compressed_gslc_has_nothing_to_difference(job):
+    names = job(forward_runconfig(K_SET_1[:1], save_compressed_slc=False))
+
+    assert products(names) == []
+
+
+def test_the_catalog_lists_what_the_job_was_given_as_the_pge_does(job, ts, k_set_1_compressed):
+    names = job(forward_runconfig(K_SET_2[:2], compressed_gslcs=[k_set_1_compressed.name], save_compressed_slc=False),
+                inputs=[k_set_1_compressed])
+
+    catalog = json.loads((job.output_dir / f"OPERA_L3_DISP-NI_4000_26410_SH_v0.1_{ts}Z.catalog.json").read_text())
+    assert catalog["Input_Files"] == sorted([gslc(*g) for g in K_SET_2[:2]] + [k_set_1_compressed.name])
+    assert catalog["Ancillary_Files"] == [gunw(K_SET_2[0], K_SET_2[1])]
+    assert names.count(f"OPERA_L3_DISP-NI_4000_26410_SH_v0.1_{ts}Z.catalog.json") == 1
+
+
+def test_a_job_without_gunws_lists_no_ancillary_files(job):
+    job(runconfig(K_SET_1, with_gunws=False))
+
+    # Without GUNWs the PGE names its outputs after the first GSLC: 4005_..._DH
+    (catalog_file,) = job.output_dir.glob("*.catalog.json")
+    assert json.loads(catalog_file.read_text())["Ancillary_Files"] == []

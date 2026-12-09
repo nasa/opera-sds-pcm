@@ -1,0 +1,43 @@
+{
+  "label": "GSLC-NI Catalog Ingest",
+  "allowed_accounts": [
+    "ops"
+  ],
+  "params": [
+    {
+      "name": "frame_ids",
+      "from": "submitter",
+      "type": "text",
+      "placeholder": "Comma-separated DISP-NI frame ids (e.g. 26410,13217). Empty means every frame of the CBDB.",
+      "optional": true
+    },
+    {
+      "name": "start_date",
+      "from": "submitter",
+      "type": "text",
+      "placeholder": "Start date (YYYY-MM-DDTHH:MM:SSZ). Ignored when native_id is given.",
+      "optional": true
+    },
+    {
+      "name": "end_date",
+      "from": "submitter",
+      "type": "text",
+      "placeholder": "End date (YYYY-MM-DDTHH:MM:SSZ). Ignored when native_id is given.",
+      "optional": true
+    },
+    {
+      "name": "use_temporal",
+      "from": "submitter",
+      "type": "boolean",
+      "default": "false",
+      "optional": true
+    },
+    {
+      "name": "native_id",
+      "from": "submitter",
+      "type": "text",
+      "placeholder": "NISAR_L2_PR_GSLC_011_151_A_011_4005_DHDH_A_20260701T114142_20260701T114217_P05023_N_F_J_001",
+      "optional": true
+    }
+  ]
+}

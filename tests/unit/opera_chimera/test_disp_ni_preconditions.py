@@ -27,6 +27,8 @@ SETTINGS = {"DISP_NI": {
     "ALGORITHM_PARAMETERS": {
         "HISTORICAL": "s3://opera-ancillaries/algorithm_parameters/disp_ni/historical.yaml",
         "IONOSPHERE_HISTORICAL": "s3://opera-ancillaries/algorithm_parameters/disp_ni/ionosphere_historical.yaml",
+        "FORWARD": "s3://opera-ancillaries/algorithm_parameters/disp_ni/forward.yaml",
+        "IONOSPHERE_FORWARD": "s3://opera-ancillaries/algorithm_parameters/disp_ni/ionosphere_forward.yaml",
     },
 }}
 PGE_CONFIG = {oc_const.GET_DISP_NI_MASK_FILE: {"s3_bucket": "opera-water-mask", "s3_key": "v0.3/EPSG4326.vrt"}}
@@ -112,3 +114,79 @@ def test_mask_and_dem_are_staged_over_the_frames_bounding_box(working_dir, preco
     assert staging_args.margin == 25
     if rc_key == "mask_file":
         assert (staging_args.s3_bucket, staging_args.s3_key) == ("opera-water-mask", "v0.3/EPSG4326.vrt")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Forward processing: the state config's window, with the GSLC the newest compressed GSLC ends on left out
+# ---------------------------------------------------------------------------------------------------------------
+
+def window_gslc(day):
+    return (f"s3://asf-nisar/g/NISAR_L2_PR_GSLC_004_151_A_011_4005_DHDH_A_{day}T155041_{day}T155058_P05023_N_F_J_001.h5")
+
+
+def window_compressed(last_day):
+    name = (f"OPERA_L2_COMPRESSED-GSLC-NI_4005_26410_DH_{last_day}T000000Z_20251108T000000Z_{last_day}T000000Z_"
+            f"20261028T153405Z_v1.0")
+    return f"s3://lts/products/GSLC_COMPRESSED/{name}/{name}.h5"
+
+
+FORWARD_WINDOW = [window_gslc(day) for day in ("20251226", "20260107", "20260119", "20260131", "20260212")]
+
+
+def test_a_forward_window_leaves_out_the_gslc_dated_on_the_newest_compressed_gslcs_last_date():
+    # The compressed GSLC of the k-set before ends on 2026-01-07, which the window still holds
+    older, newest = window_compressed("20251226"), window_compressed("20260107")
+    preconditions = make_preconditions(processing_mode="forward", product_paths={
+        "L2_GSLC_NI": FORWARD_WINDOW, "L2_GSLC_COMPRESSED": [older, newest], "L2_GUNW_NI": []})
+
+    rc_params = preconditions.get_disp_ni_input_files()
+
+    # 2025-12-26 is the older compressed GSLC's last date, and also in the window: dropped as well
+    assert rc_params["input_file_paths"] == [FORWARD_WINDOW[2], FORWARD_WINDOW[3], FORWARD_WINDOW[4]]
+    assert rc_params["compressed_gslc_paths"] == [older, newest]
+    assert rc_params["gunw_files"] is None
+
+
+def test_a_forward_window_that_does_not_overlap_a_compressed_gslc_keeps_every_gslc():
+    # The group's k-th date: the window starts after the newest compressed GSLC's last date
+    window = FORWARD_WINDOW[2:]
+    preconditions = make_preconditions(processing_mode="forward", product_paths={
+        "L2_GSLC_NI": window, "L2_GSLC_COMPRESSED": [window_compressed("20260107")]})
+
+    assert preconditions.get_disp_ni_input_files()["input_file_paths"] == window
+
+
+def test_a_forward_window_with_no_compressed_gslc_keeps_every_gslc():
+    preconditions = make_preconditions(processing_mode="forward", product_paths={"L2_GSLC_NI": FORWARD_WINDOW})
+
+    assert preconditions.get_disp_ni_input_files()["input_file_paths"] == FORWARD_WINDOW
+
+
+def test_a_forward_state_config_makes_a_forward_run():
+    rc_params = make_preconditions(processing_mode="forward").get_disp_ni_processing_parameters()
+
+    assert rc_params["product_type"] == "DISP_NISAR_FORWARD"
+    assert rc_params["save_compressed_slc"] is True
+
+
+def test_both_forward_algorithm_parameters_files_are_downloaded_for_a_forward_run(working_dir):
+    with patch("opera_chimera.precondition_functions.download_object_from_s3") as download:
+        rc_params = make_preconditions(processing_mode="forward").get_disp_ni_algorithm_parameters()
+
+    assert rc_params == {
+        "algorithm_parameters_file": str(working_dir / "forward.yaml"),
+        "ionosphere_algorithm_parameters_file": str(working_dir / "ionosphere_forward.yaml"),
+    }
+    assert [c.args[:2] for c in download.call_args_list] == [
+        ("opera-ancillaries", "algorithm_parameters/disp_ni/forward.yaml"),
+        ("opera-ancillaries", "algorithm_parameters/disp_ni/ionosphere_forward.yaml"),
+    ]
+
+
+def test_settings_yaml_names_the_forward_algorithm_parameters_files():
+    from util.conf_util import SettingsConf
+
+    parameters = SettingsConf().cfg["DISP_NI"]["ALGORITHM_PARAMETERS"]
+
+    assert parameters["FORWARD"].endswith("_algorithm_parameters_forward_v2.yaml")
+    assert parameters["IONOSPHERE_FORWARD"].endswith("_algorithm_parameters_ionosphere_forward_v2.yaml")

@@ -1,0 +1,50 @@
+{
+  "index_patterns": ["grq_*_disp_ni-kcycle-state-config-*"],
+  "priority": 7,
+  "template": {
+    "aliases": {
+      "grq": {}
+    },
+    "settings": {
+      "number_of_shards": 8
+    },
+    "mappings": {
+      "properties": {
+        "location": {
+          "tree": "quadtree",
+          "type": "geo_shape",
+          "ignore_z_value": true
+        },
+        "metadata": {
+          "properties": {
+            "state_config_type":        {"type": "keyword"},
+            "frame_id":                 {"type": "integer"},
+            "sensing_date":             {"type": "date", "format": "yyyyMMdd"},
+            "acquisition_cycle":        {"type": "integer"},
+            "k":                        {"type": "integer"},
+            "m":                        {"type": "integer"},
+            "window_sensing_dates":     {"type": "date", "format": "yyyyMMdd"},
+            "dates_complete":           {"type": "integer"},
+            "dates_expected":           {"type": "integer"},
+            "all_dates_complete":       {"type": "boolean"},
+            "frequency":                {"type": "keyword"},
+            "polarization":             {"type": "keyword"},
+            "processing_mode":          {"type": "keyword"},
+            "compressed_gslc_satisfied": {"type": "boolean"},
+            "compressed_gslc_ids":      {"type": "keyword"},
+            "bounding_box":             {"type": "float"},
+            "save_compressed_slc":      {"type": "boolean"},
+            "db_excluded":              {"type": "boolean"},
+            "large_gap":                {"type": "boolean"},
+            "superseded_by":            {"type": "keyword"},
+            "superseded_at":            {"type": "date"},
+            "compressed_gslc_pending":  {"type": "date", "format": "yyyyMMdd"},
+            "compressed_gslc_final":    {"type": "boolean"},
+            "is_complete":              {"type": "boolean"},
+            "completeness_reason":      {"type": "keyword"}
+          }
+        }
+      }
+    }
+  }
+}

@@ -144,8 +144,26 @@ DISP_S1_BURST_DB_S3PATH: "s3://opera-ancillaries/disp_frames/disp_s1_consistent_
 
 # ADT's consistent NISAR GSLC database: for each DISP-NI frame, the GSLC mode and coverage it is
 # processed in and the sensing times on which a GSLC exists in them (see data_subscriber/gslc/gslc_utils.py).
-# Drives DISP-NI historical processing.
+# Drives DISP-NI historical and forward processing.
 DISP_NI_CBDB_S3PATH: "s3://opera-ancillaries/disp_frames/disp_ni_consistent_frame_db/opera-nisar-disp-consistent-gslc-2026-10-27.json"
+
+# Leave the dates the DISP-NI CBDB gives to historical processing alone in forward processing. The CBDB has no
+# processing-mode labels, so the dates are counted, k at a time from each frame's first CBDB date: the dates of a
+# whole group are historical, and a forward state config whose date falls in one is superseded by
+# historical_processing, leaving the date to the historical batch proc on this venue or another. A frame with fewer
+# than k dates has no whole group, so all its CBDB dates are no_run: never processed, and superseded the same way
+# (DISP-S1's no_run label). The dates left after the last whole group are handed to forward by
+# tools/run_disp_ni_historical_processing.py, one at a time. Dates the CBDB does not list, every date past its end
+# included, are unaffected. Off (tests only), forward also processes CBDB group dates and the script hands over no
+# leftovers. The counterpart of DISP_S1_PROCESSING_MODE_ENABLED.
+DISP_NI_PROCESSING_MODE_ENABLED: true
+
+# Honour the DISP-NI CBDB's exclusions in forward processing. A GSLC the CBDB does not list, on a date on or before
+# the frame's last CBDB date, was left out deliberately -- typically a partial-coverage pass -- so it must not occupy a
+# k-slot. ADT's CBDB has no survey end date (DISP-S1's has one), so each frame's last CBDB date stands in for it. Dates
+# after it are unaffected: they stay ordinary forward work. Set false ONLY to roll back to treating such a date as a
+# normal date. The counterpart of DISP_S1_BURST_DB_EXCLUSION_ENABLED.
+DISP_NI_CBDB_EXCLUSION_ENABLED: true
 
 # This file contains list of blackout date ranges for DISP-S1 processing on a per-frame basis
 DISP_S1_BLACKOUT_DATES_S3PATH: "s3://opera-ancillaries/disp_frames/disp_s1_blackout_dates/opera-disp-s1-blackout-dates-2025-09-16.json"
@@ -365,6 +383,8 @@ DISP_NI:
   ALGORITHM_PARAMETERS:
     HISTORICAL: "s3://opera-ancillaries/algorithm_parameters/disp_ni/opera_pge_disp_ni_r3.1_gamma_algorithm_parameters_historical_v2.yaml"
     IONOSPHERE_HISTORICAL: "s3://opera-ancillaries/algorithm_parameters/disp_ni/opera_pge_disp_ni_r3.1_gamma_algorithm_parameters_ionosphere_historical_v2.yaml"
+    FORWARD: "s3://opera-ancillaries/algorithm_parameters/disp_ni/opera_pge_disp_ni_r3.1_gamma_algorithm_parameters_forward_v2.yaml"
+    IONOSPHERE_FORWARD: "s3://opera-ancillaries/algorithm_parameters/disp_ni/opera_pge_disp_ni_r3.1_gamma_algorithm_parameters_ionosphere_forward_v2.yaml"
 
   # S3 paths to the static ancillary files of the ADT delivery (ICS 2.2.2). Placeholders: upload the
   # delivered files to these paths before running DISP-NI on a venue.

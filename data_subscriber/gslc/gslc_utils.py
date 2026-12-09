@@ -18,6 +18,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from fnmatch import fnmatchcase
 from functools import cache
 
@@ -26,10 +27,13 @@ from data_subscriber.cslc.disp_s1_phases import parse_sensing_time_list
 from data_subscriber.cslc_utils import (expand_batch_proc_frames, first_k_set_on_or_after, localize_anc_json,
                                         straddles_start_date)
 from util import datasets_json_util
+from util.conf_util import SettingsConf
 
 logger = get_logger()
 
 DISP_NI_CBDB_SETTINGS_FIELD = "DISP_NI_CBDB_S3PATH"
+DISP_NI_PROCESSING_MODE_SETTINGS_FIELD = "DISP_NI_PROCESSING_MODE_ENABLED"
+DISP_NI_CBDB_EXCLUSION_SETTINGS_FIELD = "DISP_NI_CBDB_EXCLUSION_ENABLED"
 DEFAULT_DISP_NI_CBDB_NAME = "opera-nisar-disp-consistent-gslc.json"
 CBDB_DATA_KEY = "data"
 CBDB_MODE_KEY = "common_mode"
@@ -71,6 +75,12 @@ def nisar_frame_of(frame_id: int) -> str:
     return f"{track + 1:03d}_?_{frame + 1:03d}"
 
 
+def disp_ni_frame_id_of(track: int, frame_number: int) -> int:
+    """The DISP-NI frame of a NISAR track and frame number, e.g. (151, 11) -> 26410. The inverse of nisar_frame_of."""
+
+    return (track - 1) * NISAR_FRAMES_PER_TRACK + (frame_number - 1)
+
+
 @dataclass(frozen=True)
 class GslcGranuleId:
     """The fields of a NISAR GSLC granule id that DISP-NI processing keys on."""
@@ -82,10 +92,16 @@ class GslcGranuleId:
     polarization: str         # e.g. "DHDH"
     sensing_start: datetime
     coverage: str             # "F" (full) or "P" (partial)
+    crid: str = ""            # composite release id, e.g. "P05023"
 
     @property
     def mode_polarization(self) -> str:
         return f"{self.mode}_{self.polarization}"
+
+    @property
+    def frame_number(self) -> int:
+        """The NISAR frame number within the track, e.g. 11 for "151_A_011"."""
+        return int(self.nisar_frame.rsplit("_", 1)[1])
 
 
 @cache
@@ -147,7 +163,64 @@ def parse_gslc_granule_id(granule_id: str) -> GslcGranuleId:
         polarization=match.group("pol"),
         sensing_start=datetime.strptime(match.group("sensing_start_date_time"), "%Y%m%dT%H%M%S"),
         coverage=match.group("coverage"),
+        crid=match.group("crid"),
     )
+
+
+# OPERA_L2_COMPRESSED-GSLC-NI_<mode>_<frame>_<pol>_<ref>T000000Z_<first>T000000Z_<last>T000000Z_<creation>_v<ver>[.h5]
+COMPRESSED_GSLC_DATES_REGEX = re.compile(
+    r"COMPRESSED-GSLC-NI_\d{4}_\d{5}_[A-Z]{2}_(?P<ref>\d{8})T\d{6}Z_(?P<first>\d{8})T\d{6}Z_(?P<last>\d{8})T\d{6}Z_")
+
+
+@dataclass(frozen=True)
+class CompressedGslcDates:
+    """The YYYYMMDD dates in a compressed GSLC's name."""
+    reference: str
+    first: str
+    last: str
+
+
+def parse_compressed_gslc_dates(name: str) -> CompressedGslcDates | None:
+    """The reference, first and last dates of a compressed GSLC's id, filename or path, or None if it has none."""
+
+    match = COMPRESSED_GSLC_DATES_REGEX.search(name)
+    if match is None:
+        return None
+
+    return CompressedGslcDates(match.group("ref"), match.group("first"), match.group("last"))
+
+
+def drop_gslcs_overlapping_compressed(gslc_paths: list[str], compressed_gslc_paths: list[str]) -> list[str]:
+    """The GSLC paths without the GSLC dated on a compressed GSLC's last date.
+
+    The SAS pairs every input with the compressed GSLC's reference date, and a GSLC on that date would form a
+    zero-baseline (self) interferogram with it (SAS guide, section 2.3). A compressed GSLC's reference date is its
+    last date under ADT's compressed_slc_plan last_per_ministack. This is what DISP-S1's get_s3_input_filepaths does
+    with a compressed CSLC's last date. Only the newest compressed GSLC's date can fall in a window of k dates,
+    since compressed GSLCs end k dates apart, but every compressed GSLC given is checked.
+    """
+
+    last_dates = set()
+    for path in compressed_gslc_paths:
+        dates = parse_compressed_gslc_dates(path.rsplit("/", 1)[-1])
+        if dates is not None:
+            last_dates.add(dates.last)
+
+    if not last_dates:
+        return list(gslc_paths)
+
+    kept = []
+    for path in gslc_paths:
+        try:
+            sensing_date = parse_gslc_granule_id(path.rsplit("/", 1)[-1]).sensing_start.strftime("%Y%m%d")
+        except ValueError:
+            # Never silently drop an input that cannot be read
+            kept.append(path)
+            continue
+        if sensing_date not in last_dates:
+            kept.append(path)
+
+    return kept
 
 
 def nisar_cmr_attributes(nisar_frame: str, coverage: str) -> list[str]:
@@ -245,3 +318,50 @@ def gslc_unique_id(download_batch_id: str, nisar_frame: str) -> str:
     """Catalog id of one GSLC: its batch and NISAR frame, so a reprocessed granule overwrites in place."""
 
     return f"{download_batch_id}_{nisar_frame}"
+
+
+def _disp_ni_setting_enabled(field: str, settings_yaml_path=None) -> bool:
+    """A DISP-NI on/off setting, on unless settings.yaml says false. Any failure to read it counts as off."""
+
+    try:
+        return bool(SettingsConf(settings_yaml_path).cfg.get(field, True))
+    except Exception as e:
+        logger.warning(f"Could not read {field} from settings: {e}. Defaulting to disabled.")
+        return False
+
+
+def disp_ni_processing_mode_enabled(settings_yaml_path=None) -> bool:
+    """Whether forward processing leaves the dates the CBDB gives to historical processing alone, and the
+    historical script hands the dates left after a frame's last whole group to forward.
+
+    Off (tests only), forward also processes CBDB group dates and the script hands over no leftovers. The DISP-NI
+    counterpart of cslc_utils.processing_mode_enabled(), which DISP-S1 reads from DISP_S1_PROCESSING_MODE_ENABLED.
+    """
+
+    return _disp_ni_setting_enabled(DISP_NI_PROCESSING_MODE_SETTINGS_FIELD, settings_yaml_path)
+
+
+def disp_ni_cbdb_exclusion_enabled(settings_yaml_path=None) -> bool:
+    """Whether a date the CBDB leaves out on purpose takes no window slot and gets no product. The DISP-NI
+    counterpart of cslc_utils.burst_db_exclusion_enabled()."""
+
+    return _disp_ni_setting_enabled(DISP_NI_CBDB_EXCLUSION_SETTINGS_FIELD, settings_yaml_path)
+
+
+class CbdbDatePhase(StrEnum):
+    """What the CBDB's date counting makes of one of a frame's dates, as DISP-S1's labels do."""
+    HISTORICAL = "historical"   # in a whole group of k dates, which the historical run processes
+    FORWARD = "forward"         # left after the last whole group (fewer than k), handed to forward
+    NO_RUN = "no_run"           # in a frame with no whole group at all, so never processed
+
+
+def cbdb_date_phase(frame: NisarFrame, position: int, k: int) -> CbdbDatePhase:
+    """The phase of the frame's date at this position of its CBDB list, counting k dates at a time from the first.
+
+    ADT's CBDB has no processing-mode labels, so this is derived (ADT agreed 2026-12-08)."""
+
+    whole_groups = len(frame.sensing_datetimes) // k
+    if whole_groups == 0:
+        return CbdbDatePhase.NO_RUN
+
+    return CbdbDatePhase.HISTORICAL if position < whole_groups * k else CbdbDatePhase.FORWARD

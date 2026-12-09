@@ -13,9 +13,12 @@ from pathlib import Path
 import pytest
 
 from data_subscriber.cslc_utils import split_download_batch_id
-from data_subscriber.gslc.gslc_utils import (NisarFrame, build_gslc_cmr_attributes, gslc_download_batch_id,
-                                             gslc_unique_id, nisar_frame_of, parse_gslc_granule_id,
-                                             process_disp_ni_frame_db)
+from data_subscriber.gslc.gslc_utils import (CbdbDatePhase, CompressedGslcDates, NisarFrame,
+                                             build_gslc_cmr_attributes, cbdb_date_phase, disp_ni_cbdb_exclusion_enabled,
+                                             disp_ni_frame_id_of, disp_ni_processing_mode_enabled,
+                                             drop_gslcs_overlapping_compressed, gslc_download_batch_id,
+                                             gslc_unique_id, nisar_frame_of, parse_compressed_gslc_dates,
+                                             parse_gslc_granule_id, process_disp_ni_frame_db)
 from util.conf_util import SettingsConf
 
 TEST_DATA = Path(__file__).parent / "test_data"
@@ -124,3 +127,105 @@ def test_batch_ids_split_like_disp_s1_batch_ids():
     assert batch_id == "f26410_a4"
     assert split_download_batch_id(batch_id) == (26410, 4)
     assert gslc_unique_id(batch_id, "151_A_011") == "f26410_a4_151_A_011"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Forward processing: the CBDB's dates counted into groups, the overlap with a compressed GSLC, the on/off switches
+# ---------------------------------------------------------------------------------------------------------------
+
+def frame_with(n_dates):
+    return NisarFrame(frame_number=26410, nisar_frames={"151_?_011"}, mode="4005", coverage="F",
+                      sensing_datetimes=[datetime(2026, 1, 1) for _ in range(n_dates)])
+
+
+@pytest.mark.parametrize("n_dates, k, expected", [
+    # 12 dates at k=5: two whole groups, then two leftover dates
+    (12, 5, ["historical"] * 10 + ["forward"] * 2),
+    # exactly whole groups: nothing left over
+    (10, 5, ["historical"] * 10),
+    # fewer than k: no whole group at all, so every date is no_run
+    (4, 5, ["no_run"] * 4),
+    (1, 5, ["no_run"]),
+    # k - 1 over one group
+    (9, 5, ["historical"] * 5 + ["forward"] * 4),
+])
+def test_cbdb_dates_are_counted_k_at_a_time_from_the_first_date(n_dates, k, expected):
+    frame = frame_with(n_dates)
+
+    assert [str(cbdb_date_phase(frame, position, k)) for position in range(n_dates)] == expected
+
+
+def test_frame_26410_of_adts_cbdb_has_one_whole_group_at_k_15():
+    # 26 dates: 15 historical, then 11 left over. No frame of the CBDB has two whole groups
+    frame = process_disp_ni_frame_db(DISP_NI_DB)[26410]
+
+    assert len(frame.sensing_datetimes) == 26
+    phases = [cbdb_date_phase(frame, position, 15) for position in range(26)]
+    assert phases.count(CbdbDatePhase.HISTORICAL) == 15 and phases.count(CbdbDatePhase.FORWARD) == 11
+
+
+@pytest.mark.parametrize("track, frame_number, expected", [(151, 11, 26410), (1, 1, 0), (47, 14, 8109)])
+def test_a_nisar_track_and_frame_number_give_the_disp_ni_frame(track, frame_number, expected):
+    assert disp_ni_frame_id_of(track, frame_number) == expected
+    assert nisar_frame_of(expected).split("_")[0] == f"{track:03d}"
+
+
+def test_a_granule_id_gives_its_disp_ni_frame_and_crid():
+    gslc = parse_gslc_granule_id(ICS_SAMPLE_GSLC)
+
+    assert disp_ni_frame_id_of(gslc.track, gslc.frame_number) == 26410
+    assert gslc.crid == "X05009"
+
+
+COMPRESSED = ("OPERA_L2_COMPRESSED-GSLC-NI_4005_26410_DH_20260419T000000Z_20251108T000000Z_20260419T000000Z_"
+              "20261028T153405Z_v1.0")
+
+
+def test_a_compressed_gslcs_dates_are_in_its_name():
+    assert parse_compressed_gslc_dates(f"{COMPRESSED}.h5") == CompressedGslcDates("20260419", "20251108", "20260419")
+    assert parse_compressed_gslc_dates("NISAR_L2_PR_GSLC_004_151_A_011.h5") is None
+
+
+def gslc_path(day):
+    return f"s3://asf/NISAR_L2_PR_GSLC_004_151_A_011_4005_DHDH_A_{day}T155041_{day}T155058_P05023_N_F_J_001.h5"
+
+
+def test_the_gslc_dated_on_a_compressed_gslcs_last_date_is_dropped():
+    paths = [gslc_path(day) for day in ("20260407", "20260419", "20260501")]
+
+    kept = drop_gslcs_overlapping_compressed(paths, [f"s3://lts/{COMPRESSED}/{COMPRESSED}.h5"])
+
+    assert kept == [paths[0], paths[2]]
+
+
+def test_nothing_is_dropped_without_a_compressed_gslc():
+    paths = [gslc_path("20260407"), gslc_path("20260419")]
+
+    assert drop_gslcs_overlapping_compressed(paths, []) == paths
+
+
+def test_a_path_that_is_not_a_gslc_is_kept_rather_than_silently_dropped():
+    paths = ["s3://asf/not-a-gslc.h5", gslc_path("20260419")]
+
+    assert drop_gslcs_overlapping_compressed(paths, [f"{COMPRESSED}.h5"]) == ["s3://asf/not-a-gslc.h5"]
+
+
+@pytest.mark.parametrize("helper, field", [
+    (disp_ni_processing_mode_enabled, "DISP_NI_PROCESSING_MODE_ENABLED"),
+    (disp_ni_cbdb_exclusion_enabled, "DISP_NI_CBDB_EXCLUSION_ENABLED"),
+])
+def test_the_forward_switches_are_on_in_settings_and_read_by_name(tmp_path, helper, field):
+    assert SettingsConf().cfg[field] is True
+    assert helper() is True
+
+    off = tmp_path / "settings.yaml"
+    off.write_text(f"{field}: false\n")
+    assert helper(str(off)) is False
+
+    absent = tmp_path / "absent.yaml"
+    absent.write_text("OTHER: 1\n")
+    assert helper(str(absent)) is True
+
+
+def test_an_unreadable_switch_counts_as_off(tmp_path):
+    assert disp_ni_processing_mode_enabled(str(tmp_path / "missing.yaml")) is False

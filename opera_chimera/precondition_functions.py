@@ -1007,17 +1007,29 @@ class OperaPreConditionFunctions(PreConditionFunctions):
 
     def get_disp_ni_input_files(self):
         """
-        Assigns the S3 paths of the k-set's GSLCs, of the compressed GSLCs of
-        the frame's preceding k-sets and of the GUNWs that chain through the
-        k-set's dates to a DISP-NI job.
+        Assigns the S3 paths of the k-set's (historical) or window's (forward)
+        GSLCs, of the compressed GSLCs of the frame's preceding groups and of
+        the GUNWs that chain through the dates to a DISP-NI job.
+
+        A GSLC dated on a compressed GSLC's last date is left out, as DISP-S1's
+        get_s3_input_filepaths does with a compressed CSLC's: the SAS would pair
+        it with the compressed GSLC's reference date, a zero-baseline interferogram
+        (SAS guide, section 2.3). Only a forward window overlaps its newest
+        compressed GSLC; the groups of historical processing never overlap, so
+        for them this keeps every path.
         """
+        # Imported here to keep the import cost of gslc_utils off every other PGE's preconditions
+        from data_subscriber.gslc.gslc_utils import drop_gslcs_overlapping_compressed
+
         logger.info(f"Evaluating precondition {inspect.currentframe().f_code.co_name}")
 
         product_paths = self._disp_ni_metadata()["product_paths"]
+        compressed_gslc_paths = product_paths.get("L2_GSLC_COMPRESSED", [])
 
         rc_params = {
-            oc_const.INPUT_FILE_PATHS: product_paths["L2_GSLC_NI"],
-            "compressed_gslc_paths": product_paths.get("L2_GSLC_COMPRESSED", []),
+            oc_const.INPUT_FILE_PATHS: drop_gslcs_overlapping_compressed(product_paths["L2_GSLC_NI"],
+                                                                         compressed_gslc_paths),
+            "compressed_gslc_paths": compressed_gslc_paths,
             "last_processed": None,
             # The schema takes no empty list: without GUNWs the SAS estimates the ionosphere from the GSLCs
             "gunw_files": product_paths.get("L2_GUNW_NI") or None,
