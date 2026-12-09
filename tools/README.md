@@ -481,7 +481,7 @@ GSLCs share the one the SAS processes, e.g. DHDH and SHSH as HH), and submits on
 for all k dates. The download job gathers the GSLCs (from ASF's S3 by default; downloaded and
 re-uploaded with `--transfer-protocol=https`), adds the compressed GSLCs of the frame's earlier
 k-sets and a GUNW for each two consecutive dates of the k-set (none if one is missing, in which case the
-SAS estimates the ionosphere from the GSLCs), and submits the `SCIFLO_L3_DISP_NI` job, which writes the
+SAS estimates the ionosphere from the GSLCs), and submits the `SCIFLO_L3_DISP_NI_hist` job, which writes the
 compressed GSLC the next k-set needs.
 
 A k-set is submitted only once the compressed GSLCs of the k-sets before it are cataloged. Until
@@ -489,12 +489,23 @@ then the frame waits and `frame_blocked_since` records when it started waiting; 
 lists blocked frames and for how long. A frame that stays blocked usually means the DISP-NI job of
 its previous k-set failed and needs a rerun.
 
-The walk is the un-phased DISP-S1 one: no phases and no blackout dates. Dates left over at the end
-of a frame that do not fill a k-set are not processed. Every k-set whose first date is before
+The walk is the un-phased DISP-S1 one: no phases and no blackout dates. Every k-set whose first date is before
 `data_start_date` is stepped over in one poll, but the next k-set still needs those k-sets'
 compressed GSLCs. So `pcm_batch.py create` rejects a `data_start_date` that falls inside a k-set or
 after a frame's first k-set (unless `m` is 1). To continue a frame an earlier batch proc processed,
 keep `data_start_date` early and preset the frame's cursor in `frame_states`.
+
+The dates after a frame's last whole k-set (fewer than k, "leftover dates") are handed to forward processing
+one at a time while `DISP_NI_PROCESSING_MODE_ENABLED` in settings.yaml is `true` (the default; set it to
+`false` to leave them unprocessed). For each leftover date, once the compressed GSLCs of the frame's whole k-sets
+are cataloged, the script submits a `gslc_catalog_ingest` job for that one date. The date's GSLC then starts the
+k-cycle evaluator (see "DISP-NI forward processing" below), and the cursor moves to the next leftover date once
+the evaluator has decided the date's state config: it fires a `SCIFLO_L3_DISP_NI` job, was superseded, or its
+window stopped filling (no change for 30 minutes). The `SCIFLO_L3_DISP_NI` job is not waited for. A date that is
+not decided after 4 hours is logged as stalled. The batch proc finishes once every frame's leftover dates
+are decided; a frame with fewer than k dates has no k-set and no hand-over, as in DISP-S1 (`no_run`). The
+evaluator's rules must use the same k and m as the batch proc, since the script only looks at state configs
+of its own k and m.
 
 `m` follows DISP-S1: it is the maximum number of compressed GSLCs a job takes plus one, so
 `"m": 6` means at most 5 (the ICS's M=5). The first k-set of a frame runs with m=1, the second with
@@ -526,6 +537,43 @@ jobs can run.
     ./run_disp_ni_historical_processing.py --sleep-secs 10 --dry-run
 
     ./run_disp_ni_historical_processing.py --sleep-secs 300
+
+## DISP-NI forward processing
+
+OPERA PCM must be installed for these tools to work.
+
+Forward processing is the DISP-NI counterpart of DISP-S1's: a frame's new GSLC, dated after the last date of ADT's
+consistent GSLC database (CBDB), is processed once its k-date window is complete. It has three parts.
+
+- `gslc_catalog_ingest` (job, run by a timer every 60 minutes with a 60 minute window, or by hand) queries CMR for NISAR GSLCs of the frames in the CBDB, in each frame's mode and coverage,
+  and publishes one metadata-only `L2_GSLC_NI` dataset per GSLC that GRQ does not have yet. Parameters:
+  `frame_ids` (comma separated, every CBDB frame if empty), `start_date` and `end_date`, `use_temporal`
+  (query by sensing time instead of revision time, e.g. to catalog older dates; default false) and `native_id`
+  (one granule, which replaces the dates).
+  Each new `L2_GSLC_NI`, and each new compressed GSLC, starts the evaluator through the
+  `trigger-disp_ni_k_cycle_evaluator` and `trigger-disp_ni_k_cycle_evaluator_on_cgslc` rules.
+- `disp_ni_k_cycle_evaluator` (job, `k` and `m` defaults 15 and 6) decides which dates form a k-set window,
+  writes one `disp_ni-kcycle-state-config` dataset per date and cascades to later dates waiting on it. A state
+  config with `is_complete` and `compressed_gslc_final` true and no `superseded_by` starts
+  `SCIFLO_L3_DISP_NI` through `trigger-SCIFLO_L3_DISP_NI`. A frame with fewer than k dates is not run; a date
+  the CBDB lists is a window slot even before its GSLC is ingested; a GSLC dated on the newest compressed GSLC's
+  last date is dropped from the job's inputs (the SAS counts it already); the job gets GUNWs for each two
+  consecutive dates or none, which is what the PGE accepts.
+- `SCIFLO_L3_DISP_NI` (job, forward) runs the PGE with `forward` processing and
+  saves a compressed GSLC on every k-th date after the latest one.
+
+`run_disp_ni_forward_serial.py` drives the smoke test's forward stage, one frame at a time (see
+`cluster_provisioning/dev-e2e-pge-DISP_NI/run_smoke_test.sh` with `disp_ni_smoke_forward=true`). It is not a
+production tool: real forward GSLCs arrive a few days apart and the timer ingests them.
+
+    ./run_disp_ni_forward_serial.py --mozart-ip <ip> --job-release <release> --plan <forward plan> \
+        --frame-id 26410 --phase after_walk
+
+The plan is written by `cluster_provisioning/dev-e2e-pge-DISP_NI/make_smoke_inputs.py --forward`.
+
+#### Example: catalog a frame's GSLCs by hand
+    # Submit from Figaro or the Mozart API: job-gslc_catalog_ingest
+    frame_ids=26410  start_date=2026-10-11T00:00:00Z  end_date=2026-12-02T23:59:59Z  use_temporal=true
 
 ## download_from_daac.py
 
