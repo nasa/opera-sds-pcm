@@ -1,8 +1,9 @@
 // Smoke-test queue refresh. Jenkins job: smoke-tests/smoke-test-queue.
 //
 // Lightweight; never dispatches and never holds the cluster. Every ~5 min it:
-//   - posts/updates "Queued — N ahead" statuses on waiting PR head SHAs (the poller is blocked
-//     for ~1 hr per test, so it can't keep these current)
+//   - posts/updates "Queued - N ahead" statuses on waiting PR head SHAs (the poller is blocked
+//     for ~1 hr per test, so it can't keep these current), and "Not queued: draft" on queued
+//     PRs turned draft
 //   - publishes the "Smoke Test Queue" page (HTML Publisher) and queue.json
 //
 // Queue order comes from pr_queue.groovy, the same code the poller dispatches from.
@@ -42,7 +43,8 @@ pipeline {
                         // Own directory: publishHTML copies all of reportDir.
                         dir('queue-page') {
                             writeJSON file: 'queue.json', json: q, pretty: 2
-                            writeFile file: 'index.html', text: prQueue.renderHtml(q, env.BUILD_NUMBER, env.BUILD_URL)
+                            writeFile file: 'index.html', encoding: 'UTF-8',
+                                      text: prQueue.renderHtml(q, env.BUILD_NUMBER, env.BUILD_URL)
                             archiveArtifacts artifacts: 'queue.json'
                         }
                         publishHTML(target: [

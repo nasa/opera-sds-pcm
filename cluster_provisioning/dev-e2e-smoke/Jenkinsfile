@@ -459,7 +459,11 @@ artifactory_fn_api_key = "${ARTIFACTORY_CREDS_PSW}"
                     echo "Auto-Destroy did not run and KEEP_ON_FAILURE is disabled — fallback destroy"
                     dir(TF_DIR) {
                         try {
-                            sh 'terraform destroy -auto-approve'
+                            // Capped: post has no overall timeout, and a hung destroy here would
+                            // block the PR poller (and so all PR gating) indefinitely.
+                            timeout(time: 60, unit: 'MINUTES') {
+                                sh 'terraform destroy -auto-approve'
+                            }
                             env.CLUSTER_DESTROYED = 'true'
                             sh "rm -f ${WORKSPACE}/e2e_ssh_key_${params.VENUE}_${env.COUNTER}.pem"
                         } catch (e) {
@@ -524,7 +528,8 @@ def pinBranchName() {
 
 // Post this build's result as the jenkins/smoke-test-e2e commit status.
 // No-op unless ACTION=apply with a valid COMMIT_SHA and not a duplicate (a destroy run must
-// never post "passed"). Best effort unless strict: a failed post only logs a warning.
+// never post "passed"). Retries transient failures. Best effort unless strict: a failed post
+// only logs a warning (a "Running" that is never replaced is re-queued once it goes stale).
 def postGitHubStatus(String state, String description, boolean strict = false) {
     if (params.ACTION != 'apply' || !(commitSha() ==~ /[0-9a-f]{40}/) || env.DUPLICATE) {
         return
@@ -532,7 +537,7 @@ def postGitHubStatus(String state, String description, boolean strict = false) {
     try {
         int code = 0
         prQueue.withGitHub {
-            code = prQueue.postStatus(commitSha(), state, description, env.BUILD_URL)
+            code = prQueue.postStatus(commitSha(), state, description, env.BUILD_URL, 4)
         }
         if (code != 201) {
             error("GitHub status post returned HTTP ${code}")

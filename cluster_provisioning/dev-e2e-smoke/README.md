@@ -34,18 +34,22 @@ GitHub calls into Jenkins.
 |---|---|---|
 | `Jenkinsfile` | `smoke-tests/dev-e2e-smoke` | The smoke test. With `COMMIT_SHA` set it deploys that exact commit and posts statuses. |
 | `Jenkinsfile.pr-poller` | `smoke-tests/smoke-test-pr-poller` | Every 10 min: picks the next untested PR head SHA and runs the smoke test on it, waiting for it to finish. |
-| `Jenkinsfile.queue-refresh` | `smoke-tests/smoke-test-queue` | Every 5 min: posts `Queued — N ahead` statuses and publishes the **Smoke Test Queue** page. |
+| `Jenkinsfile.queue-refresh` | `smoke-tests/smoke-test-queue` | Every 5 min: posts `Queued - N ahead` statuses and publishes the **Smoke Test Queue** page. |
 | `pr_queue.groovy` | (loaded by all three) | GitHub API helpers and the queue order, so the queue page matches what the poller dispatches. |
 
 - **Eligible PRs:** target `develop`, branch in `nasa/opera-sds-pcm` (forks are never
   built), author is an owner/member/collaborator, not a draft. Only the PR's *current* head
   SHA is tested; commits superseded while waiting are skipped.
-- **Order:** PRs labeled `smoke-test-retry` first, then the nightly `develop` run (01:00–06:00,
-  only if `develop`'s head has no result yet), then first-queued first.
+- **Order:** PRs labeled `smoke-test-retry` first, then the nightly `develop` run (01:00–06:00
+  America/Los_Angeles, only if `develop`'s head has no result yet), then first-queued first.
+  A push gives the PR a new head SHA, which joins the back of the queue.
 - **Re-running:** add the `smoke-test-retry` label (removed automatically when the run is
   dispatched), or run `dev-e2e-smoke` by hand with `COMMIT_SHA` set.
-- **Status lifecycle:** `Queued — N ahead` → `Running` (links to the build) → success /
+- **Status lifecycle:** `Queued - N ahead` → `Running` (links to the build) → success /
   failure (assertions or pipeline) / error (aborted or timed out, 3 h limit).
+  - A queued PR turned draft shows `Not queued: draft`; marking it ready re-queues it at the back.
+  - A `Running` older than 5 h (the build died without reporting a result) is re-queued
+    automatically.
 
 ### `COMMIT_SHA` runs
 
@@ -56,7 +60,7 @@ When `COMMIT_SHA` (full 40-char SHA) is set on an `apply` run, `dev-e2e-smoke`:
 2. **Claim Commit:** exits as `NOT_BUILT`, posting nothing, if another build already tested
    this SHA after this build started (manual run racing the poller, double dispatch after a
    restart).
-3. Posts `pending — Running`, then creates the branch `smoke-test-<sha12>` pointing at the
+3. Posts `pending: Running`, then creates the branch `smoke-test-<sha12>` pointing at the
    commit and deploys that, so pushes during the run can't change what is tested.
 4. Posts the final status, destroys the cluster, then deletes the `smoke-test-<sha12>` branch.
    A cluster kept alive with `KEEP_ON_FAILURE=true` keeps its branch; destroy it with
