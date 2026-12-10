@@ -374,6 +374,68 @@ def convert(
             elif pge_name == "L3_DSWx_NI":
                 dataset_met_json["input_granule_id"] = product_metadata["id"]
                 dataset_met_json["mgrs_set_id"] = product_metadata["mgrs_set_id"]
+
+                iso_xml_path = one([
+                    Path(iso_xml_path).absolute()
+                    for iso_xml_path in search_for_iso_xml_file(dataset_dir)
+                ])
+
+                # When running PGE simulation mode the iso xml product will be fake,
+                # so we need to handle that accordingly here
+                try:
+                    iso_xml = iso_xml_reader.read_iso_xml_as_dict(iso_xml_path)
+                except Exception as err:
+                    logger.warning(f'Failed to parse ISO xml file {iso_xml_path}, reason: {str(err)}')
+                    logger.warning('Not including additional DSWx-S1 metadata in .met.json file')
+                    iso_xml = None
+
+                if iso_xml:
+                    extents = iso_xml_reader.get_extents(iso_xml)
+                    tile_id_extent = iso_xml_reader.get_tile_id_extent(extents)
+                    tile_id = iso_xml_reader.get_tile_id(tile_id_extent)
+                    dataset_met_json["tile_id"] = tile_id
+
+                    additional_attributes = iso_xml_reader.get_additional_attributes(iso_xml)
+                    additional_attributes = iso_xml_reader.get_additional_attributes_as_dict(additional_attributes)
+
+                    gcov_sensing_start_time = iso_xml_reader.get_additional_attribute_from_additional_attributes(
+                        additional_attributes, name='ZeroDopplerStartTime'
+                    )
+                    dataset_met_json["gcov_sensing_start_time"] = gcov_sensing_start_time
+
+                    gcov_sensing_end_time = iso_xml_reader.get_additional_attribute_from_additional_attributes(
+                        additional_attributes, name='ZeroDopplerEndTime'
+                    )
+                    dataset_met_json["gcov_sensing_end_time"] = gcov_sensing_end_time
+
+                    gcov_input_list = iso_xml_reader.get_additional_attribute_from_additional_attributes(
+                        additional_attributes, name='InputList'
+                    )
+                    gcov_input_list = json.loads(gcov_input_list.replace("'", '"'))
+
+                    tracks = set(
+                        int(trk.strip()) for trk in
+                        iso_xml_reader.get_additional_attribute_from_additional_attributes(
+                            additional_attributes, name='TrackNumber'
+                        ).strip('{}').split(',')
+                    )
+                    frames = set(
+                        int(frm.strip()) for frm in
+                        iso_xml_reader.get_additional_attribute_from_additional_attributes(
+                            additional_attributes, name='FrameNumber'
+                        ).strip('{}').split(',')
+                    )
+
+                    from data_subscriber.gcov.gcov_granule_util import extract_track_id, extract_frame_id
+
+                    covering_gcov_input_list = [
+                        gcov for gcov in gcov_input_list if (
+                            extract_track_id(gcov) in tracks and
+                            extract_frame_id(gcov) in frames
+                        )
+                    ]
+
+                    dataset_met_json["gcov_input_list"] = covering_gcov_input_list
             elif pge_name == "L3_DIST_S1":
                 dataset_met_json["input_granule_id"] = product_metadata["id"]
                 dataset_met_json["mgrs_tile_id"] = product_metadata["mgrs_tile_id"]
