@@ -1369,12 +1369,21 @@ variable "ami_versions" {
 variable "default_ami_versions" {
   type = map(string)
   default = {
-    mozart    = "v6.1"
-    metrics   = "v6.1"
-    grq       = "v6.1"
-    factotum  = "v6.1"
-    autoscale = "v5.4.3"
+    mozart    = "v6.20.d"
+    metrics   = "v6.20.d"
+    grq       = "v6.20.d"
+    factotum  = "v6.20.d"
+    autoscale = "v6.20.d"
   }
+}
+
+# Name filter for the AMI lookups. {role} and {version} are substituted per
+# component (mozart, metrics, grq, factotum, verdi); the architecture filter on
+# each lookup picks the x86_64 or arm64 build. AMI lines before 6.20 are named
+# "OL8 All-project {role} {version} *".
+variable "ami_name_pattern" {
+  type    = string
+  default = "OL8 IEMS {role} {version} *"
 }
 
 variable "use_cluster_verdi_ssm" {

@@ -84,6 +84,7 @@ locals {
   podaac_aws_account_ids = var.podaac_aws_account_ids
 
   ami_versions          = length(var.ami_versions) != 0 ? var.ami_versions : var.default_ami_versions # tflint-ignore: terraform_unused_declarations
+  ami_names             = { for role, key in { mozart = "mozart", metrics = "metrics", grq = "grq", factotum = "factotum", verdi = "autoscale" } : role => replace(replace(var.ami_name_pattern, "{role}", role), "{version}", local.ami_versions[key]) }
   default_verdi_ssm_arn = "arn:aws:ssm:${var.region}:${var.ssm_account_id}:parameter/iems/pcm/verdi/${local.ami_versions["autoscale"]}"
   verdi_ssm_arn         = var.use_cluster_verdi_ssm == true ? "resolve:ssm:arn:aws:ssm:${var.region}:${var.aws_account_id}:parameter/iems/pcm/verdi/${var.project}-${var.venue}-${local.counter}/${local.ami_versions["autoscale"]}" : "resolve:ssm:${local.default_verdi_ssm_arn}"
   es_cluster_mode       = var.grq_aws_es == false ? var.es_cluster_mode : false
@@ -160,6 +161,7 @@ fi
 REGISTRY="2"
 VERDI="${var.hysds_release}"
 LOGSTASH="7.16.3"
+VERDI_AMI="${local.ami_versions["autoscale"]}"
 
 # Use AWS_PROFILE if set, otherwise use default credentials
 AWS_CMD="aws"
@@ -173,11 +175,13 @@ SNAPSHOT_ID=$($${AWS_CMD} ec2 describe-snapshots \
     --filters "Name=tag:Registry,Values=$REGISTRY" \
               "Name=tag:Verdi,Values=$VERDI" \
               "Name=tag:Logstash,Values=$LOGSTASH" \
+              "Name=tag:VerdiAmi,Values=$VERDI_AMI" \
     --query "Snapshots[0].SnapshotId" \
     --output text 2>/dev/null || echo "None")
 
 if [ -z "$SNAPSHOT_ID" ] || [ "$SNAPSHOT_ID" = "None" ]; then
-    echo "EBS Snapshot does not exist with specified tags"
+    echo "No EBS snapshot is tagged Verdi=$VERDI, Registry=$REGISTRY, Logstash=$LOGSTASH, VerdiAmi=$VERDI_AMI."
+    echo "Bake one for this HySDS release on the $VERDI_AMI verdi AMI with the ebs-snapshot root."
     exit 1
 else
     echo "EBS Snapshot Exists (ID: $SNAPSHOT_ID)"
@@ -738,6 +742,11 @@ resource "aws_lambda_event_source_mapping" "kinesis_event_source_mapping" {
   starting_position = "TRIM_HORIZON"
 }
 
+# The snapshot holds the Docker data directory the workers start from, and its
+# layout follows the verdi AMI it was baked on: a snapshot from another AMI line
+# can leave the workers unable to start verdi. So besides the release tags, the
+# snapshot must be tagged with the verdi AMI version the workers launch from.
+# With no match the plan fails here.
 data "aws_ebs_snapshot" "docker_verdi_registry" {
   most_recent = true
 
@@ -753,6 +762,10 @@ data "aws_ebs_snapshot" "docker_verdi_registry" {
     name   = "tag:Logstash"
     values = ["7.16.3"]
   }
+  filter {
+    name   = "tag:VerdiAmi"
+    values = [local.ami_versions["autoscale"]]
+  }
 }
 
 
@@ -766,9 +779,14 @@ data "aws_ami" "mozart_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project mozart ${local.ami_versions["mozart"]} *"]
+    values = [local.ami_names["mozart"]]
     # values = ["OL8 All-project mozart v4.24 - 230919"]  # elasticsearch
     # values = ["OL8 All-project mozart v5.3 - 231026"]  # opensearch
+  }
+
+  filter {
+    name   = "architecture"
+    values = [local.mozart_arch]
   }
 }
 
@@ -779,9 +797,14 @@ data "aws_ami" "metrics_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project metrics ${local.ami_versions["metrics"]} *"]
+    values = [local.ami_names["metrics"]]
     # values = ["OL8 All-project metrics v4.16 - 230829"]  # elasticsearch
     # values = ["OL8 All-project metrics v5.3 - 231027"]  # opensearch
+  }
+
+  filter {
+    name   = "architecture"
+    values = [local.metrics_arch]
   }
 }
 
@@ -792,9 +815,14 @@ data "aws_ami" "grq_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project grq ${local.ami_versions["grq"]} *"]
+    values = [local.ami_names["grq"]]
     # values = ["OL8 All-project grq v4.17 - 230829"]  # elasticsearch
     # values = ["OL8 All-project grq v5.2 - 231027"]  # opensearch
+  }
+
+  filter {
+    name   = "architecture"
+    values = [local.grq_arch]
   }
 }
 
@@ -805,9 +833,14 @@ data "aws_ami" "factotum_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project factotum ${local.ami_versions["factotum"]} *"]
+    values = [local.ami_names["factotum"]]
     # values = ["OL8 All-project factotum v4.16 - 230816"]  # elasticsearch
     # values = ["OL8 All-project factotum v5.3 - 231025"]  # opensearch
+  }
+
+  filter {
+    name   = "architecture"
+    values = [local.factotum_arch]
   }
 }
 
@@ -818,8 +851,15 @@ data "aws_ami" "autoscale_ami" {
   filter {
     name = "name"
     # TODO: undo this kludge once hostname resolution issue in AMI is resolved
-    values = ["OL8 All-project verdi ${local.ami_versions["autoscale"]} *"]
+    values = [local.ami_names["verdi"]]
     # values = ["OL8 All-project verdi v4.16 patchdate - 230816"]  # elasticsearch
     # values = ["OL8 All-project verdi v5.3 patchdate - 231027"]  # opensearch
+  }
+
+  # Worker pools run x86_64. The 6.20 verdi line publishes both architectures
+  # under one version, so the name filter alone would pick whichever is newer.
+  filter {
+    name   = "architecture"
+    values = ["x86_64"]
   }
 }

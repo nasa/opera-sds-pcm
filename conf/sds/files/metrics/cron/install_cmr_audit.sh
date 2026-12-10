@@ -92,8 +92,21 @@ done
 #
 # Calling `deactivate` cannot fix this: it is a shell function belonging to the
 # parent login shell and does not cross into this script's process.
-env -u VIRTUAL_ENV PATH="$HOME/conda/bin:$PATH" "$HOME/conda/bin/conda" \
-  install -y -c conda-forge gdal
+conda_base() {
+  env -u VIRTUAL_ENV PATH="$HOME/conda/bin:$PATH" "$HOME/conda/bin/conda" "$@"
+}
+
+# Hold conda at its installed version or newer. Left free, the solver may pick an
+# older conda to satisfy GDAL's library pins and then drop every package only the
+# newer conda needed. jinja2, markupsafe and msgpack are among them, and the
+# "metrics" venv imports those from this environment, so bach-api and
+# instance_stats stop starting.
+#
+# The solver is named because the environment's default one (rattler) gives up on
+# a GDAL build that needs several installed libraries moved at once, which
+# libmamba solves. Both ship in the HySDS conda environment.
+conda_version=$(conda_base --version | awk '{print $2}')
+conda_base install -y --solver libmamba -c conda-forge "conda>=${conda_version}" gdal
 
 # create virtual environment and install dependencies
 cd /export/home/hysdsops/metrics/ops/opera-pcm
