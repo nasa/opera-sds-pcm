@@ -824,11 +824,11 @@ resource "aws_instance" "mozart" {
       else
         MOZART_OS_URL="https://${aws_instance.mozart.private_ip}:9200"
       fi
-      curl -k --netrc-file ~/.netrc-os \
-        -XPUT "$MOZART_OS_URL/_plugins/_ism/policies/opera_mozart_ism_policy?pretty" \
-        -H 'Content-Type: application/json' \
-        -d@$HOME/mozart/ops/opera-pcm/conf/sds/files/opensearch/os_ism_policy_mozart.json
-      curl -k --netrc-file ~/.netrc-os \
+      # curl -k --netrc-file ~/.netrc-os \
+      #   -XPUT "$MOZART_OS_URL/_plugins/_ism/policies/opera_mozart_ism_policy?pretty" \
+      #   -H 'Content-Type: application/json' \
+      #   -d@$HOME/mozart/ops/opera-pcm/conf/sds/files/opensearch/os_ism_policy_mozart.json
+      curl -k --netrc-file ~/.netrc-os --fail-with-body \
         -XPUT "$MOZART_OS_URL/_plugins/_ism/policies/opera_mozart_jobs_ism_policy?pretty" \
         -H 'Content-Type: application/json' \
         -d@$HOME/mozart/ops/opera-pcm/conf/sds/files/opensearch/os_ism_policy_mozart_jobs.json
