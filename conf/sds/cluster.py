@@ -286,36 +286,6 @@ def create_all_user_rules_index():
 
 
 @roles("mozart")
-def update_ilm_policy_mozart():
-    role, hysds_dir, hostname = resolve_role()
-    context = get_context()
-    mozart_es_engine = context.get("MOZART_ES_ENGINE", "elasticsearch")
-
-    if role == "mozart":
-        if mozart_es_engine == "opensearch":
-            policy_file_name = "opensearch_ism_policy_mozart.json"
-        else:
-            policy_file_name = "es_ilm_policy_mozart.json"
-
-    #copy(
-    #    f"~/.sds/files/{policy_file_name}",
-    #    f"{hysds_dir}/ops/grq2/config/{policy_file_name}"
-    #)
-    #run(
-    #    "curl --insecure --netrc-file ~/.netrc-os --request PUT --url 'https://localhost:9200/_ilm/policy/ilm_policy_mozart?pretty' "
-    #    "--fail-with-body "
-    #    f"--json @{hysds_dir}/ops/grq2/config/{policy_file_name}"
-    #)
-
-    rm_rf(f"~/.sds/files/{policy_file_name}")
-    send_template(
-        f"{policy_file_name}.tmpl",
-        f"~/.sds/files/{policy_file_name}",
-        "~/mozart/ops/opera-pcm/conf/sds/files",
-    )
-
-
-@roles("mozart")
 def update_mozart_es():
     create_ingest_pipeline_mozart()
     update_mozart_index_templates_with_pipeline()
