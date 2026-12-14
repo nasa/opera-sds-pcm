@@ -794,6 +794,18 @@ resource "aws_instance" "mozart" {
         wait_for_os_security "https://${aws_instance.mozart.private_ip}:9200/"
       fi
 
+      if [ "${tonumber(substr(local.ami_versions["mozart"], 1, 1)) >= 5 ? "opensearch" : "elasticsearch"}" = "opensearch" ]; then
+        curl -k -f -sS --netrc-file ~/.netrc-os -XPUT \
+          -H 'Content-Type: application/json' \
+          "https://${aws_instance.mozart.private_ip}:9200/_index_template/low_volume_template?pretty&create=true" \
+          -d@$HOME/mozart/ops/opera-pcm/conf/sds/files/opensearch/grq_os_templates/os_template_low_volume.json
+      else
+        curl -k -f -sS --netrc-file ~/.netrc-os -XPUT \
+          -H 'Content-Type: application/json' \
+          "https://${aws_instance.mozart.private_ip}:9200/_index_template/low_volume_template?pretty&create=true" \
+          -d@$HOME/mozart/ops/opera-pcm/conf/sds/files/elasticsearch/grq_es_templates/es_template_low_volume.json
+      fi
+
       if [ "${var.hysds_release}" = "develop" ]; then
         sds -d update mozart -f
         sds -d update grq -f
