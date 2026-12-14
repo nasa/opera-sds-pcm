@@ -28,7 +28,7 @@ GUNW_MODE_POLARIZATION_SETTINGS_FIELD = "GUNW_MODE_POLARIZATION_PREFERENCE"
 GUNW_GRANULE_REGEX = re.compile(
     r"(?P<id>NISAR_L2_(?P<processing_type>PR|UR|OD)_GUNW_(?P<reference_cycle>\d{3})_(?P<track>\d{3})_"
     r"(?P<orbit_dir>[AD])_(?P<nisar_frame>\d{3})_(?P<secondary_cycle>\d{3})_(?P<mode>\d{4})_"
-    r"(?P<pol>SH|SV|DH|DV|CL|CR|QP|NA)_(?P<reference_start>\d{8}T\d{6})_(?P<reference_end>\d{8}T\d{6})_"
+    r"(?P<pol>SH|SV|DH|DV|CL|CR|QP|QH|QV|QD|NA)_(?P<reference_start>\d{8}T\d{6})_(?P<reference_end>\d{8}T\d{6})_"
     r"(?P<secondary_start>\d{8}T\d{6})_(?P<secondary_end>\d{8}T\d{6})_(?P<crid>[A-Za-z0-9]{6})_"
     r"(?P<accuracy>[PMNF])_(?P<coverage>[FP])_(?P<sds_location>[JN])_(?P<counter>\d{3}))$")
 
@@ -40,11 +40,20 @@ class GunwGranuleId:
     reference_cycle: int
     secondary_cycle: int
     nisar_frame: str          # <track>_<A|D>_<frame>, e.g. "151_A_011"
+    track_number: int
+    orbit_dir: str
+    frame_number: int
     mode: str                 # bandwidth mode, e.g. "4000"
     polarization: str         # e.g. "SH"
     reference_start: datetime
+    reference_end: datetime
     secondary_start: datetime
+    secondary_end: datetime
     coverage: str             # "F" (full) or "P" (partial)
+    crid: str
+    accuracy: str
+    sds_location: str
+    counter: int
 
     @property
     def mode_polarization(self) -> str:
@@ -63,11 +72,20 @@ def parse_gunw_granule_id(granule_id: str) -> GunwGranuleId:
         reference_cycle=int(match.group("reference_cycle")),
         secondary_cycle=int(match.group("secondary_cycle")),
         nisar_frame=f'{match.group("track")}_{match.group("orbit_dir")}_{match.group("nisar_frame")}',
+        track_number=int(match.group("track")),
+        orbit_dir=match.group("orbit_dir"),
+        frame_number=int(match.group("nisar_frame")),
         mode=match.group("mode"),
         polarization=match.group("pol"),
         reference_start=datetime.strptime(match.group("reference_start"), "%Y%m%dT%H%M%S"),
+        reference_end=datetime.strptime(match.group("reference_end"), "%Y%m%dT%H%M%S"),
         secondary_start=datetime.strptime(match.group("secondary_start"), "%Y%m%dT%H%M%S"),
+        secondary_end=datetime.strptime(match.group("secondary_end"), "%Y%m%dT%H%M%S"),
         coverage=match.group("coverage"),
+        crid=match.group("crid"),
+        accuracy=match.group("accuracy"),
+        sds_location=match.group("sds_location"),
+        counter=int(match.group("counter")),
     )
 
 

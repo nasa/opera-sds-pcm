@@ -7,6 +7,7 @@ locals {
   cslc_query_timer_trigger_frequency          = "rate(${var.cslc_query_timer_trigger_frequency} minutes)"
   rtc_for_dist_query_timer_trigger_frequency  = "rate(${var.rtc_for_dist_query_timer_trigger_frequency} minutes)"
   gcov_catalog_ingest_timer_trigger_frequency = "rate(${var.gcov_catalog_ingest_trigger_frequency} minutes)"
+  gunw_catalog_ingest_timer_trigger_frequency = "rate(${var.gunw_catalog_ingest_trigger_frequency} minutes)"
   rtc_catalog_ingest_trigger_frequency        = "rate(${var.rtc_catalog_ingest_trigger_frequency} minutes)"
 
   hlsl30_query_timer_trigger_window       = "rate(${var.hlsl30_query_timer_trigger_window} minutes)"
@@ -877,6 +878,68 @@ resource "aws_lambda_permission" "dswx_s1_expiry_eval_timer" {
   function_name = aws_lambda_function.dswx_s1_expiry_eval_timer.function_name
 }
 
+resource "aws_lambda_function" "gunw_catalog_ingest_timer" {
+  depends_on    = [null_resource.download_lambdas]
+  filename      = "${var.lambda_catalog-ingest_handler_package_name}-${var.lambda_package_release}.zip"
+  description   = "Lambda function to submit a catalog ingest job that will query GUNW data for DSWx-NI & DISP-NI state configs."
+  function_name = "${var.project}-${var.venue}-${local.counter}-gunw-catalog-ingest-timer"
+  handler       = "lambda_function.lambda_handler"
+  role          = var.lambda_role_arn
+  runtime       = "python3.12"
+  vpc_config {
+    security_group_ids = [var.cluster_security_group_id]
+    subnet_ids         = data.aws_subnets.lambda_vpc.ids
+  }
+  timeout = 30
+  environment {
+    variables = {
+      "MOZART_HOST" : aws_instance.mozart.private_ip,
+      "JOB_RELEASE" : var.pcm_branch,
+    }
+  }
+}
+resource "aws_cloudwatch_log_group" "gunw_catalog_ingest_timer" {
+  name              = "/aws/lambda/${aws_lambda_function.gunw_catalog_ingest_timer.function_name}"
+  retention_in_days = var.lambda_log_retention_in_days
+}
+resource "aws_cloudwatch_event_rule" "gunw_catalog_ingest_timer" {
+  name                = "${aws_lambda_function.gunw_catalog_ingest_timer.function_name}-Trigger"
+  description         = "Cloudwatch event to trigger the GUNW Catalog Ingest Timer Lambda"
+  schedule_expression = local.gunw_catalog_ingest_timer_trigger_frequency
+  state               = local.enable_download_timer ? "ENABLED" : "DISABLED"
+  depends_on          = [null_resource.setup_trigger_rules]
+}
+resource "aws_cloudwatch_event_target" "gunw_catalog_ingest_timer" {
+  rule       = aws_cloudwatch_event_rule.gunw_catalog_ingest_timer.name
+  target_id  = "Lambda"
+  arn        = aws_lambda_function.gunw_catalog_ingest_timer.arn
+  depends_on = [null_resource.setup_trigger_rules]
+
+  input_transformer {
+    input_paths = {
+      time = "$.time"
+    }
+    input_template = <<EOF
+{
+  "time": <time>,
+  "job_type": "${local.gunw_catalog_ingest_job_type}",
+  "job_queue": "opera-job_worker-catalog_ingest",
+  "priority": 0,
+  "tags": "timer-GUNW-catalog-ingest",
+  "minutes": ${var.gunw_catalog_ingest_trigger_window},
+  "revision_margin": 0,
+  "enable_dedup": true
+}
+EOF
+  }
+}
+resource "aws_lambda_permission" "gunw_catalog_ingest_timer" {
+  statement_id  = aws_cloudwatch_event_rule.gunw_catalog_ingest_timer.name
+  action        = "lambda:InvokeFunction"
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.gunw_catalog_ingest_timer.arn
+  function_name = aws_lambda_function.gunw_catalog_ingest_timer.function_name
+}
 
 resource "aws_lambda_function" "dist_s1_sc_submitter_timer" {
   depends_on    = [null_resource.download_lambdas]
