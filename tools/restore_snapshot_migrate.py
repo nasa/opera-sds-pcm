@@ -50,6 +50,7 @@ SDS_CONFIG_PATH = Path("~/.sds/config").expanduser()
 DEFAULT_SHARDS = 8
 DEFAULT_REPLICAS = 1
 
+# TODO: Select exclude and merge pattern defaults for OPERA
 DEFAULT_EXCLUDE_PATTERNS = [
     ".kibana*",
     ".opendistro-ism-config",
@@ -83,11 +84,10 @@ HYSDS_IOS_PATTERN = "hysds_ios-*"
 
 class RestoreOp(Enum):
     """Type of restore operation to perform."""
-    DIRECT = auto()          # Restore directly from snapshot
-    DIRECT_UPDATE = auto()   # Restore directly, then update_by_query
-    MIGRATE = auto()         # Restore to temp, reindex with new shards
-    MERGE = auto()           # Restore to temp, merge into existing
-    FIX_ALIASES = auto()     # Restore to temp just to get aliases
+    DIRECT = auto()       # Restore directly from snapshot
+    MIGRATE = auto()      # Restore to temp, reindex with new shards
+    MERGE = auto()        # Restore to temp, merge into existing
+    FIX_ALIASES = auto()  # Restore to temp just to get aliases
 
 
 class ESEngine(StrEnum):
@@ -644,7 +644,7 @@ class SnapshotMigrator:
     # -------------------------------------------------------------------------
 
     def reindex(self, source: str, target: str) -> Tuple[int, int]:
-        """Reindex documents with optional transformation."""
+        """Reindex/merge documents."""
         if self.dry_run:
             log_info(f"[DRY-RUN] Would reindex {source} -> {target}")
             return 0, 0
@@ -766,10 +766,9 @@ class SnapshotMigrator:
         return success_count, error_count
 
     def native_reindex(self, source: str, target: str) -> Tuple[int, int]:
-        """Use OpenSearch native _reindex API for large indices without transforms.
+        """Use OpenSearch native _reindex API for large indices without merging.
 
-        This is more efficient than scroll+bulk for indices that don't need
-        document transformation (e.g., L0A_L_RRST mapping migration).
+        This is more efficient than scroll+bulk for indices that don't need merging.
         """
         if self.dry_run:
             log_info(f"[DRY-RUN] Would native reindex {source} -> {target}")
@@ -862,11 +861,6 @@ class SnapshotMigrator:
     def determine_operation(self, name: str, snapshot_shards: int, exists: bool) -> Tuple[Optional[RestoreOp], str]:
         """Determine the appropriate restore operation for an index."""
         target_shards = self.templates.get_shards(name)
-        # needs_context = self.needs_context_removal(name)
-        # needs_gcov_gslc = self.needs_gcov_gslc_transform(name)
-        # needs_network_pair = self.needs_network_pair_transform(name)
-        # needs_mapping = self.needs_mapping_migration(name)
-        # needs_transform = needs_context or needs_gcov_gslc or needs_network_pair
 
         if exists:
             if self.overwrite:
@@ -881,7 +875,7 @@ class SnapshotMigrator:
         # Check if shards match (ignored when keep_shards is True)
         shards_match = self.keep_shards or (snapshot_shards == target_shards)
 
-        # Build transform/migration description
+        # Build description
         if not shards_match:
             reason = f"shard mismatch ({snapshot_shards} -> {target_shards})"
             return RestoreOp.MIGRATE, reason
@@ -913,7 +907,6 @@ class SnapshotMigrator:
         # Dispatch to appropriate handler
         handlers = {
             RestoreOp.DIRECT: self._do_direct,
-            RestoreOp.DIRECT_UPDATE: self._do_direct_update,
             RestoreOp.MIGRATE: self._do_migrate,
             RestoreOp.MERGE: self._do_merge,
             RestoreOp.FIX_ALIASES: self._do_fix_aliases,
@@ -926,19 +919,6 @@ class SnapshotMigrator:
             return False
         if not self.wait_for_index(name):
             return False
-        self.stats.direct += 1
-        return True
-
-    def _do_direct_update(self, name: str) -> bool:
-        """Direct restore, then update_by_query for data transforms."""
-        if not self.restore_index(name, name, include_aliases=True):
-            return False
-        # Wait for green health with extended timeout (60 min) for large indices;
-        # on single-node clusters, accept yellow (replicas can't be assigned)
-        if not self.wait_for_index(name, timeout=3600,
-                                   require_green=not self.single_node):
-            return False
-
         self.stats.direct += 1
         return True
 
@@ -1005,7 +985,7 @@ class SnapshotMigrator:
                 return False
 
             if not create_target and init_doc_count > 0:
-                # Use scroll+bulk for indices needing document transformation
+                # Use scroll+bulk for indices being merged
                 log_info("Using manual reindex due to existing data")
                 success_count, error_count = self.reindex(temp_name, name)
                 tolerance = 0 if self.merge_conflict == "error" else 0.001
@@ -1314,7 +1294,7 @@ Notes:
     else:
         repo_root = find_repo_root()
         if not repo_root:
-            log_error("Could not find repo root. Use --templates-dir.")
+            log_error("Could not find repo root. Use --templates-dirs.")
             sys.exit(1)
         log_info(f"Found repo root: {repo_root}")
 
