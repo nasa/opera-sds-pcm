@@ -145,22 +145,43 @@ def test_a_product_is_found_by_the_date_its_secondary_pass_is_on(checker):
     assert checker.find_product(eu, 26410, "20260101") is None
 
 
-def test_the_catalog_is_read_from_the_product_files_it_was_published_with(checker):
-    s3 = MagicMock()
-    s3.get_object.return_value = {"Body": MagicMock(read=lambda: json.dumps({"Input_Files": ["x"]}).encode())}
-    product = {"_source": {"metadata": {"product_s3_paths": [
-        "s3://bucket/products/DISP_NI/26410/id/id.nc", "s3://bucket/products/DISP_NI/26410/id/aux.catalog.json"]}}}
+# As GRQ and S3 have it: the metadata's product_s3_paths carry a year/month/day folder (product2dataset) that the
+# files are not in, and the catalog.json is not among them; the dataset's s3 url names the real folder
+BUCKET = "opera-dev-rs-mcayanan"
+PRODUCT = {"_source": {
+    "urls": [f"http://{BUCKET}.s3-website-us-west-2.amazonaws.com/products/DISP_NI/26410/id",
+             f"s3://s3-us-west-2.amazonaws.com:80/{BUCKET}/products/DISP_NI/26410/id"],
+    "metadata": {"product_s3_paths": [f"s3://{BUCKET}/products/DISP_NI/2025/12/26/id/id.nc"]}}}
 
-    assert checker.fetch_catalog(s3, product) == {"Input_Files": ["x"]}
-    s3.get_object.assert_called_once_with(Bucket="bucket", Key="products/DISP_NI/26410/id/aux.catalog.json")
+
+def test_the_product_folder_is_the_one_in_the_datasets_s3_url_not_the_metadatas_date_folder(checker):
+    assert checker.product_folder(PRODUCT) == (BUCKET, "products/DISP_NI/26410/id/")
+    assert checker.product_folder({"_source": {"urls": ["http://x/y"]}}) is None
 
 
-def test_the_catalog_is_looked_for_next_to_the_product_when_it_is_not_listed(checker):
+def test_the_catalog_is_read_from_the_folder_the_product_was_published_to(checker):
     s3 = MagicMock()
     s3.list_objects_v2.return_value = {"Contents": [{"Key": "products/DISP_NI/26410/id/id.nc"},
                                                     {"Key": "products/DISP_NI/26410/id/aux.catalog.json"}]}
-    s3.get_object.return_value = {"Body": MagicMock(read=lambda: b"{}")}
-    product = {"_source": {"metadata": {"product_s3_paths": ["s3://bucket/products/DISP_NI/26410/id/id.nc"]}}}
+    s3.get_object.return_value = {"Body": MagicMock(read=lambda: json.dumps({"Input_Files": ["x"]}).encode())}
 
-    assert checker.fetch_catalog(s3, product) == {}
-    s3.list_objects_v2.assert_called_once_with(Bucket="bucket", Prefix="products/DISP_NI/26410/id/")
+    assert checker.fetch_catalog(s3, PRODUCT) == {"Input_Files": ["x"]}
+    s3.list_objects_v2.assert_called_once_with(Bucket=BUCKET, Prefix="products/DISP_NI/26410/id/")
+    s3.get_object.assert_called_once_with(Bucket=BUCKET, Key="products/DISP_NI/26410/id/aux.catalog.json")
+
+
+def test_a_product_without_a_catalog_json_has_no_catalog(checker):
+    s3 = MagicMock()
+    s3.list_objects_v2.return_value = {"Contents": [{"Key": "products/DISP_NI/26410/id/id.nc"}]}
+
+    assert checker.fetch_catalog(s3, PRODUCT) is None
+    assert checker.fetch_catalog(s3, {"_source": {"urls": []}}) is None
+
+
+def test_the_frames_products_are_listed_by_secondary_date_for_the_wait(checker):
+    eu = MagicMock()
+    eu.query.return_value = [
+        {"_id": "OPERA_L3_DISP-NI_4005_26410_DH_20251226T155043Z_20260119T155044Z_v0.1_20261208T163148Z"},
+        {"_id": "OPERA_L3_DISP-NI_4005_26410_DH_20251226T155043Z_20260131T155045Z_v0.1_20261208T163148Z"}]
+
+    assert sorted(checker.published_products(eu, 26410)) == ["20260119", "20260131"]

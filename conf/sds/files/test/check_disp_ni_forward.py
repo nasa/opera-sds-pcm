@@ -134,31 +134,46 @@ def fetch_state_configs(eu, frame_id, k, m) -> dict:
     return {hit["_source"]["metadata"]["sensing_date"]: hit["_source"]["metadata"] for hit in hits}
 
 
-def find_product(eu, frame_id, date):
-    """The L3_DISP_NI hit whose secondary date is this YYYYMMDD date, or None."""
+def published_products(eu, frame_id) -> dict:
+    """The frame's L3_DISP_NI hits in GRQ by the YYYYMMDD date their secondary pass is on."""
     hits = eu.query(index=L3_INDEX, body={"query": {"term": {"metadata.frame_id": int(frame_id)}}, "size": 1000}) or []
+    products = {}
     for hit in hits:
         match = PRODUCT_SECONDARY_DATE.search(hit["_id"])
-        if match and match.group(1) == date:
-            return hit
+        if match:
+            products[match.group(1)] = hit
+    return products
+
+
+def find_product(eu, frame_id, date):
+    """The L3_DISP_NI hit whose secondary date is this YYYYMMDD date, or None."""
+    return published_products(eu, frame_id).get(date)
+
+
+def product_folder(product) -> tuple[str, str] | None:
+    """(bucket, prefix) of the S3 folder the product's files were published to, or None.
+
+    Taken from the dataset's s3 url (datasets.json: products/DISP_NI/<frame>/<id>). The product_s3_paths in its
+    metadata are not used: product2dataset gives them a year/month/day folder the files are not in."""
+    for url in product["_source"].get("urls", []):
+        if url.startswith("s3://"):
+            # s3://<endpoint>:80/<bucket>/products/DISP_NI/<frame>/<id>
+            bucket, _, prefix = url.removeprefix("s3://").partition("/")[2].partition("/")
+            return bucket, prefix.rstrip("/") + "/"
     return None
 
 
 def fetch_catalog(s3, product) -> dict | None:
     """The product's catalog.json: a secondary file published with every product of the job."""
-    paths = [path for path in product["_source"]["metadata"].get("product_s3_paths", [])]
-    catalog_path = next((path for path in paths if path.endswith(".catalog.json")), None)
-    if catalog_path is None and paths:
-        # Not listed: look next to the first product file
-        bucket, _, key = paths[0].removeprefix("s3://").partition("/")
-        prefix = key.rsplit("/", 1)[0] + "/"
-        listing = s3.list_objects_v2(Bucket=bucket, Prefix=prefix).get("Contents", [])
-        found = next((item["Key"] for item in listing if item["Key"].endswith(".catalog.json")), None)
-        catalog_path = f"s3://{bucket}/{found}" if found else None
-    if catalog_path is None:
+    folder = product_folder(product)
+    if folder is None:
         return None
 
-    bucket, _, key = catalog_path.removeprefix("s3://").partition("/")
+    bucket, prefix = folder
+    listing = s3.list_objects_v2(Bucket=bucket, Prefix=prefix).get("Contents", [])
+    key = next((item["Key"] for item in listing if item["Key"].endswith(".catalog.json")), None)
+    if key is None:
+        return None
     return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
 
 
@@ -182,13 +197,17 @@ def main():
     eu = get_grq_es(logger)
     report = Report(args.out)
 
+    # A state config fires well before its job has published the product, so wait for the products too
     deadline = time.monotonic() + args.timeout_mins * 60
     while True:
         state_configs = fetch_state_configs(eu, args.frame_id, k, m)
-        if all(state_config_as_planned(state_configs.get(date), exp) for date, exp in expected.items()):
+        products = published_products(eu, args.frame_id)
+        if (all(state_config_as_planned(state_configs.get(date), exp) for date, exp in expected.items())
+                and all(date in products for date, exp in expected.items() if exp["fires"])):
             break
         if time.monotonic() >= deadline:
-            logger.warning("Not every state config is as planned in the time allowed; reporting what there is")
+            logger.warning("Not every state config is as planned, or product published, in the time allowed; "
+                           "reporting what there is")
             break
         time.sleep(60)
 
@@ -199,7 +218,7 @@ def main():
     for date, exp in sorted(expected.items()):
         if not exp["fires"]:
             continue
-        product = find_product(eu, args.frame_id, date)
+        product = products.get(date)
         if not report.check(product is not None, f"{date}: its product is in GRQ", f"{date}: no L3_DISP_NI for it"):
             continue
         catalog = fetch_catalog(s3, product)

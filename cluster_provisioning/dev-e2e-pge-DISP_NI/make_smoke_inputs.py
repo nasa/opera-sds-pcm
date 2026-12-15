@@ -62,7 +62,7 @@ class Config:
     dates_complete: int
     window: list[str]
     compressed_last_dates: list[str]
-    n_gslc_in: int | None    # GSLCs the job gets, after the one the newest compressed GSLC ends on is dropped
+    n_gslc_in: int | None    # GSLCs the job gets, after the ones dated on a compressed GSLC's last date are dropped
 
 
 class ForwardSim:
@@ -128,7 +128,9 @@ class ForwardSim:
         final = is_complete and not pending
         n_gslc_in = None
         if is_complete:
-            n_gslc_in = k - (1 if any(d in window for d in used) else 0)
+            # Every GSLC dated on a compressed GSLC's last date is dropped, as DISP-S1 does. Usually that is one, but a
+            # date that arrives out of order saves a compressed GSLC inside a later window, which then holds two
+            n_gslc_in = k - len([d for d in window if d in used])
         return Config(date, is_complete, final, final and superseded is None, save, superseded,
                       self.excluded(date), len(found), window, used, n_gslc_in)
 

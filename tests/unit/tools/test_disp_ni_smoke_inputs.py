@@ -201,3 +201,14 @@ def test_a_frame_without_a_script_is_refused(smoke, tmp_path, monkeypatch, capsy
 def test_a_frame_with_too_few_dates_for_the_cut_is_refused(smoke, tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         run(smoke, tmp_path, monkeypatch, capsys, frame_ids=["26410"], k=14)
+
+
+def test_a_window_holding_two_compressed_gslcs_last_dates_drops_both_gslcs(forward):
+    # A date that arrives out of order saves its compressed GSLC inside a later window, so that window holds the last
+    # dates of two compressed GSLCs, and the precondition drops the GSLC on each (as DISP-S1 does)
+    expected = forward.plan["frames"]["13217"]["expected"]
+    both_in_window = [date for date, config in expected.items()
+                      if config["fires"] and len([d for d in config["window"] if d in config["compressed_last_dates"]]) == 2]
+
+    assert both_in_window
+    assert all(expected[date]["n_gslc_in"] == 3 for date in both_in_window)
