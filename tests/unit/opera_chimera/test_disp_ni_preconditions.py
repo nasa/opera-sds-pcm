@@ -18,8 +18,7 @@ except ImportError as e:
     pytest.skip(f"precondition_functions is not importable here: {e}", allow_module_level=True)
 
 GSLCS = [f"s3://asf-nisar/g{i}/NISAR_L2_PR_GSLC_00{i}_151_A_011_4005_DHDH.h5" for i in range(4, 7)]
-COMPRESSED = ["s3://lts/products/GSLC_COMPRESSED/c1/OPERA_L2_COMPRESSED-GSLC-NI_4000_26410_SH_c1.h5"]
-GUNWS = [f"s3://asf-nisar-gunw/u{i}/NISAR_L2_PR_GUNW_00{i}_151_A_011_00{i + 1}_4000_SH.h5" for i in range(4, 6)]
+COMPRESSED = ["s3://lts/products/GSLC_COMPRESSED/c1/OPERA_L2_COMPRESSED-GSLC-NI_4005_26410_DH_c1.h5"]
 BBOX = [-155.0, 19.0, -154.0, 20.0]
 SETTINGS = {"DISP_NI": {
     "ANCILLARY_MARGIN": 25,
@@ -43,16 +42,18 @@ def make_preconditions(**metadata_overrides):
     metadata = {
         "frame_id": 26410, "frequency": "frequencyA", "polarization": "HH", "save_compressed_slc": True,
         "processing_mode": "historical", "bounding_box": BBOX,
-        "product_paths": {"L2_GSLC_NI": GSLCS, "L2_GSLC_COMPRESSED": COMPRESSED, "L2_GUNW_NI": GUNWS},
+        "product_paths": {"L2_GSLC_NI": GSLCS, "L2_GSLC_COMPRESSED": COMPRESSED},
     }
     metadata.update(metadata_overrides)
     return OperaPreConditionFunctions({"product_metadata": {"metadata": metadata}}, PGE_CONFIG, SETTINGS, None)
 
 
-def test_input_files_are_the_k_sets_gslcs_compressed_gslcs_and_gunws():
+def test_input_files_are_the_k_sets_gslcs_and_compressed_gslcs_with_no_gunws():
+    # ADT (2026-12): the SAS estimates the ionosphere from the GSLCs, so the RunConfig has no GUNWs, as null
+    # because its schema takes no empty list
     assert make_preconditions().get_disp_ni_input_files() == {
         "input_file_paths": GSLCS, "compressed_gslc_paths": COMPRESSED, "last_processed": None,
-        "gunw_files": GUNWS}
+        "gunw_files": None}
 
 
 def test_the_first_k_set_has_no_compressed_gslcs():
@@ -61,12 +62,10 @@ def test_the_first_k_set_has_no_compressed_gslcs():
     assert rc_params["compressed_gslc_paths"] == []
 
 
-@pytest.mark.parametrize("product_paths", [
-    {"L2_GSLC_NI": GSLCS, "L2_GUNW_NI": []},
-    {"L2_GSLC_NI": GSLCS},
-], ids=["no_chain", "metadata_before_gunws"])
-def test_a_k_set_without_gunws_passes_null_so_the_sas_estimates_the_ionosphere(product_paths):
-    # The RunConfig schema takes a non-empty list or null for gunw_files
+def test_gunws_in_the_product_metadata_are_ignored():
+    # Product metadata written before GUNWs were dropped may still list some
+    product_paths = {"L2_GSLC_NI": GSLCS, "L2_GUNW_NI": ["s3://asf-nisar-gunw/u4/NISAR_L2_PR_GUNW_004.h5"]}
+
     assert make_preconditions(product_paths=product_paths).get_disp_ni_input_files()["gunw_files"] is None
 
 
