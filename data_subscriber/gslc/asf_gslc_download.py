@@ -1,9 +1,8 @@
 """Download of one DISP-NI k-set of NISAR GSLCs and submission of its SCIFLO_L3_DISP_NI_hist job.
 
 gslc_query_hist catalogs a k-set's GSLCs in gslc_catalog and submits one gslc_download job with all k
-batch ids. This job gathers the k-set's GSLCs, the compressed GSLCs of the frame's preceding k-sets,
-the GUNWs that chain through the k-set's dates (if there are any) and the frequency/polarization the
-GSLCs share, then submits the PGE job.
+batch ids. This job gathers the k-set's GSLCs, the compressed GSLCs of the frame's preceding k-sets
+and the frequency/polarization the GSLCs share, then submits the PGE job.
 
 As for DISP-S1, the inputs are only downloaded with --transfer-protocol=https, and re-uploaded to the
 dataset bucket. Otherwise the PGE job localizes them straight from ASF's S3.
@@ -20,9 +19,7 @@ from data_subscriber.asf_rtc_download import AsfDaacRtcDownload
 from data_subscriber.cslc_utils import split_download_batch_id
 from data_subscriber.gslc.gslc_dependency import GSLCDependency
 from data_subscriber.gslc.gslc_utils import (GSLC_DATASET_TYPE, gslc_frequency_polarization,
-                                             localize_disp_ni_frame_db, parse_gslc_granule_id,
-                                             process_disp_ni_frame_db)
-from data_subscriber.gslc.gunw_utils import GUNW_DATASET_TYPE, select_gunw_granules
+                                             localize_disp_ni_frame_db, process_disp_ni_frame_db)
 from util.aws_util import concurrent_s3_client_try_upload_file
 from util.conf_util import SettingsConf
 from util.job_submitter import try_submit_mozart_job
@@ -60,18 +57,13 @@ class AsfDaacGslcDownload(AsfDaacRtcDownload):
             raise err
         frequency, polarization = channels.pop()
 
-        gunw_granules = self.select_gunw_granules(frame_id, docs, token, cmr, settings)
-
         if args.transfer_protocol == "https":
             gslc_paths = self.download_and_upload([doc["https_url"] for doc in docs], token, product_id, settings,
                                                   rm_downloads_dir)
-            gunw_paths = self.download_and_upload([g["https_url"] for g in gunw_granules], token, product_id,
-                                                  settings, rm_downloads_dir)
         else:
             self.logger.info("Skipping GSLC download and instead using ASF S3 paths for direct SCIFLO PGE ingestion")
             gslc_paths = [doc.get("s3_url") for doc in docs]
-            gunw_paths = [g["s3_url"] for g in gunw_granules]
-            if not all(gslc_paths + gunw_paths):
+            if not all(gslc_paths):
                 raise RuntimeError(f"No s3_url found for some inputs of {product_id}. Use the https transfer protocol.")
 
         # k and m are the k-set's own: the query job wrote the m the walk had ramped to for this k-set
@@ -86,7 +78,7 @@ class AsfDaacGslcDownload(AsfDaacRtcDownload):
         compressed_gslc_paths = [path for hit in compressed_gslcs
                                  for path in hit["_source"]["metadata"]["product_s3_paths"] if path.endswith(".h5")]
 
-        product = self.form_product(product_id, frame_id, docs, gslc_paths, compressed_gslc_paths, gunw_paths,
+        product = self.form_product(product_id, frame_id, docs, gslc_paths, compressed_gslc_paths,
                                     frequency, polarization, args)
 
         release_version = args.release_version or settings["RELEASE_VERSION"]
@@ -127,13 +119,6 @@ class AsfDaacGslcDownload(AsfDaacRtcDownload):
 
         return frame_dates.index(first_date)
 
-    def select_gunw_granules(self, frame_id, docs, token, cmr, settings) -> list[dict]:
-        """The CMR granules of the GUNWs the k-set uses, or none if it has no unbroken chain of them."""
-
-        # Keyed by the frame's GSLC mode, which the query restricted every doc to
-        gslcs = [parse_gslc_granule_id(doc["granule_id"]) for doc in docs]
-        return select_gunw_granules(frame_id, str(docs[0]["mode"]), gslcs, token, cmr, settings, self.logger)
-
     def download_and_upload(self, https_urls, token, product_id, settings, rm_downloads_dir) -> list[str]:
         local_paths = [self.download_asf_product(url, token, self.downloads_dir, stream=True) for url in https_urls]
 
@@ -156,8 +141,8 @@ class AsfDaacGslcDownload(AsfDaacRtcDownload):
         lats = [point["lat"] for point in points]
         return [min(lons), min(lats), max(lons), max(lats)]
 
-    def form_product(self, product_id, frame_id, docs, gslc_paths, compressed_gslc_paths, gunw_paths, frequency,
-                     polarization, args) -> dict:
+    def form_product(self, product_id, frame_id, docs, gslc_paths, compressed_gslc_paths, frequency, polarization,
+                     args) -> dict:
         latest_cycle = max(int(doc["acquisition_cycle"]) for doc in docs)
 
         return {
@@ -171,7 +156,6 @@ class AsfDaacGslcDownload(AsfDaacRtcDownload):
                     "product_paths": {
                         GSLC_DATASET_TYPE: gslc_paths,
                         COMPRESSED_GSLC_DATASET_TYPE: compressed_gslc_paths,
-                        GUNW_DATASET_TYPE: gunw_paths,
                     },
                     "FileName": product_id,
                     "id": product_id,
@@ -190,7 +174,7 @@ class AsfDaacGslcDownload(AsfDaacRtcDownload):
                             "id": PurePath(s3_path).name,
                             "product_paths": "$.product_paths"
                         }
-                        for s3_path in gslc_paths + compressed_gslc_paths + gunw_paths
+                        for s3_path in gslc_paths + compressed_gslc_paths
                     ]
                 }
             }

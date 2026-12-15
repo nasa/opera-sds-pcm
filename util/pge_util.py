@@ -78,9 +78,8 @@ SIMULATED_MGRS_TILES = ['T18MVA', 'T18MVT', 'T18MVU', 'T18MVV', 'T18MWA', 'T18MW
                         'T18MWU', 'T18MWV', 'T18MXA', 'T18MXT', 'T18MXU', 'T18MXV']
 """List of sample MGRS tile ID's to simulate DSWx-S1/NI and DIST-S1 multi-product output"""
 
-DISP_NI_GUNW_MODE_IDX, DISP_NI_GUNW_POL_IDX = 9, 10
 DISP_NI_GSLC_MODE_IDX, DISP_NI_GSLC_POL_IDX, DISP_NI_GSLC_SENSING_START_IDX = 8, 9, 11
-"""Fields of the NISAR GUNW and GSLC file names the DISP-NI PGE takes its output names from"""
+"""Fields of the NISAR GSLC file names the DISP-NI PGE takes its output names from"""
 
 DISP_NI_COMPRESSED_GSLC_DATES = re.compile(
     r'OPERA_L2_COMPRESSED-GSLC-NI_\d{4}_\d{5}_[A-Z]{2}_'
@@ -753,14 +752,9 @@ def simulate_disp_ni_run(runconfig: Dict, pge_config: Dict, input_dir: Path, out
                               key=lambda name: DISP_NI_COMPRESSED_GSLC_DATES.match(name)['ref_date'])
     sensing_starts = [name.split('_')[DISP_NI_GSLC_SENSING_START_IDX] for name in gslcs]
 
-    # The PGE takes the mode and polarization from the first GUNW, or without GUNWs from the first input
-    gunws = runconfig['dynamic_ancillary_file_group'].get('gunw_files') or []
-    if gunws:
-        fields = os.path.basename(gunws[0]).split('_')
-        mode, pol = fields[DISP_NI_GUNW_MODE_IDX], fields[DISP_NI_GUNW_POL_IDX]
-    else:
-        fields = input_names[0].split('_')
-        mode, pol = fields[DISP_NI_GSLC_MODE_IDX], fields[DISP_NI_GSLC_POL_IDX][:2]
+    # Without GUNWs the PGE takes the mode and polarization from the first input
+    fields = input_names[0].split('_')
+    mode, pol = fields[DISP_NI_GSLC_MODE_IDX], fields[DISP_NI_GSLC_POL_IDX][:2]
 
     product_version = str(runconfig['product_path_group']['product_version'])
     if not product_version.startswith('v'):

@@ -9,7 +9,6 @@ DISP_NI_KCYCLE_STATE_CONFIG = "disp_ni-kcycle-state-config"
 
 GSLC_DATASET_TYPE = "L2_GSLC_NI"
 COMPRESSED_GSLC_DATASET_TYPE = "L2_GSLC_COMPRESSED"
-GUNW_DATASET_TYPE = "L2_GUNW_NI"
 
 GSLC_INDEX = "grq_*_l2_gslc_ni-*"
 COMPRESSED_GSLC_INDEX = "grq_*_l2_gslc_compressed*"

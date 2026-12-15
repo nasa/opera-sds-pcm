@@ -158,8 +158,7 @@ def ingest(es, evaluator, n, frame_id=FRAME, **kwargs):
     """What gslc_catalog_ingest and the trigger rule do for a GSLC: publish it, then run the evaluator on it.
 
     A real evaluator job reads GRQ afresh, so the evaluator's per-job caches are dropped between GSLCs."""
-    for cache in (evaluator._forward_records_cache, evaluator._catalog_records_cache, evaluator._compressed_cache,
-                  evaluator._gunw_cache):
+    for cache in (evaluator._forward_records_cache, evaluator._catalog_records_cache, evaluator._compressed_cache):
         cache.clear()
     hit = forward_hit(n, frame_id, **kwargs)
     es.forward.append(hit)
@@ -499,68 +498,6 @@ def test_a_frame_not_in_the_cbdb_gets_no_state_config(es):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# GUNWs
-# ---------------------------------------------------------------------------------------------------------------
-
-@pytest.fixture(autouse=True)
-def gunw_selection(monkeypatch):
-    """Stands in for the CMR lookup of GUNWs, whose arguments it records. Every complete window gets one GUNW."""
-    calls = []
-
-    def fake_select(frame_id, mode, gslcs, token, cmr, settings, log=None):
-        calls.append(sorted(g.sensing_start.strftime("%Y%m%d") for g in gslcs))
-        return [{"s3_url": f"s3://asf/gunw_{len(gslcs)}.h5"}]
-
-    monkeypatch.setattr(evaluator_mod, "select_gunw_granules", fake_select)
-    monkeypatch.setattr(evaluator_mod, "get_cmr_token", lambda *args, **kwargs: ("cmr.example", "token", None, None, None))
-    return calls
-
-
-def test_gunws_are_selected_over_the_gslcs_the_job_will_use_without_the_one_overlapping_a_compressed_gslc(
-        es, gunw_selection):
-    historical_run(es)
-    evaluator = make_evaluator(es)
-
-    meta = ingest(es, evaluator, 11)
-
-    # Window 7-11, and date 10 is where group 2's compressed GSLC ends: GUNWs are looked up for 7, 8, 9 and 11
-    assert gunw_selection[-1] == [ymd(n) for n in (7, 8, 9, 11)]
-    assert meta[c.PRODUCT_PATHS][c.GUNW_DATASET_TYPE] == ["s3://asf/gunw_4.h5"]
-
-
-def test_gunws_are_not_looked_up_for_a_window_that_is_not_complete(es, gunw_selection):
-    historical_run(es)
-    del es.catalog[-1]
-    evaluator = make_evaluator(es)
-
-    meta = ingest(es, evaluator, 11)
-
-    assert gunw_selection == []
-    assert meta[c.PRODUCT_PATHS][c.GUNW_DATASET_TYPE] == []
-
-
-def test_gunws_are_not_looked_up_for_a_superseded_state_config(es, gunw_selection):
-    historical_run(es)
-    evaluator = make_evaluator(es)
-
-    ingest(es, evaluator, 8)
-
-    assert gunw_selection == []
-
-
-def test_a_window_with_no_compressed_gslc_looks_up_gunws_for_all_its_gslcs(es, gunw_selection):
-    frames = {SHORT_FRAME: make_frame(SHORT_FRAME, n_dates=K - 1)}
-    evaluator = make_evaluator(es, frames)
-    for n in range(K, 2 * K - 1):
-        ingest(es, evaluator, n, frame_id=SHORT_FRAME)
-    assert gunw_selection == []
-
-    ingest(es, evaluator, 2 * K - 1, frame_id=SHORT_FRAME)
-
-    assert gunw_selection[-1] == [ymd(n) for n in range(K, 2 * K)]
-
-
-# ---------------------------------------------------------------------------------------------------------------
 # The smoke test's expectations (make_smoke_inputs.py's ForwardSim) against this evaluator
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -681,3 +618,12 @@ def test_the_smoke_tests_expectations_are_what_the_evaluator_does(es, frame_id, 
              if m[c.IS_COMPLETE] and m[c.COMPRESSED_GSLC_FINAL] and not m.get(c.SUPERSEDED_BY)]
     assert len(fired) == len(plan.sim.fired)
     assert counts["L2_GSLC_COMPRESSED"] == n_whole + sum(1 for m in fired if m[c.SAVE_COMPRESSED_SLC])
+
+
+def test_the_state_config_has_no_gunws_for_the_job(es):
+    historical_run(es)
+    evaluator = make_evaluator(es)
+
+    meta = ingest(es, evaluator, 11)
+
+    assert set(meta[c.PRODUCT_PATHS]) == {c.GSLC_DATASET_TYPE, c.COMPRESSED_GSLC_DATASET_TYPE}

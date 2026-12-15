@@ -4,7 +4,7 @@ Triggered by a new L2_GSLC_NI (a GSLC gslc_catalog_ingest found), by a new compr
 re-evaluation from an existing state config. Uses a sliding window of the k most recent dates ending with the new
 one (not fixed groups) to decide whether the forward DISP-NI job is ready.
 
-Creates a state config (disp_ni-kcycle-state-config) holding the window's GSLC paths, the compressed GSLCs and GUNWs
+Creates a state config (disp_ni-kcycle-state-config) holding the window's GSLC paths and the compressed GSLCs
 the job uses, and what the job should do (save_compressed_slc), so the job needs only the state config.
 
 The state config is ALWAYS published (even when incomplete) so progress is visible in GRQ. When it is complete and
@@ -17,7 +17,6 @@ frame's first CBDB date) instead of read.
 """
 
 from data_subscriber import es_conn_util
-from data_subscriber.cmr import get_cmr_token
 from data_subscriber.cslc_utils import batch_proc_covers_k_set, expand_batch_proc_frames
 from data_subscriber.gslc import disp_ni_constants as c
 from data_subscriber.gslc.disp_ni_rotation import compute_pending_boundaries
@@ -25,13 +24,10 @@ from data_subscriber.gslc.disp_ni_state_config import (create_state_config, find
                                                        make_state_config_id, query_non_final_state_configs)
 from data_subscriber.gslc.gslc_utils import (CbdbDatePhase, NisarFrame, cbdb_date_phase,
                                              disp_ni_cbdb_exclusion_enabled, disp_ni_processing_mode_enabled,
-                                             drop_gslcs_overlapping_compressed, gslc_frequency_polarization,
-                                             localize_disp_ni_frame_db, parse_compressed_gslc_dates,
-                                             parse_gslc_granule_id)
-from data_subscriber.gslc.gunw_utils import select_gunw_granules
+                                             gslc_frequency_polarization, localize_disp_ni_frame_db,
+                                             parse_compressed_gslc_dates)
 from opera_commons.logger import get_logger
 from util.common_util import backoff_wrapper, create_info_message_files
-from util.conf_util import SettingsConf
 from util.ctx_util import JobContext
 from util.exec_util import exec_wrapper
 
@@ -56,7 +52,6 @@ class DispNiKCycleEvaluator:
         self._catalog_records_cache = {}  # frame_id -> {sensing_date: record} of gslc_catalog
         self._compressed_cache = {}  # frame_id -> [compressed GSLC dicts]
         self._cbdb_positions = {}  # frame_id -> {sensing_date: position in the CBDB list}
-        self._gunw_cache = {}  # (frame_id, granule ids) -> GUNW S3 paths
         self._historical_batch_procs = None  # sources of the venue's DISP-NI historical batch procs
         self.msgs = []
         self.msg_details = ""
@@ -205,22 +200,14 @@ class DispNiKCycleEvaluator:
                       f"Compressed GSLC already at boundary {sensing_date}; trigger suppressed via superseded_by")
             save_compressed = False
 
-        # Step 5: GUNWs, for the GSLCs the job will actually use. Without a complete chain the job gets none and the
-        # SAS estimates the ionosphere from the GSLCs. Never waited for.
-        window_complete = n_found == self.k and len(window_entries) == self.k and not channel_detail
-        gunw_paths = []
-        if window_complete and superseded_by is None:
-            gunw_paths = self._get_gunw_paths(frame_id, frame, window_entries, compressed_paths)
-
         gslc_paths = [path for entry in window_entries if entry[c.IS_COMPLETE]
                       for path in entry[c.GSLC_PRODUCT_S3_PATHS]]
         product_paths = {
             c.GSLC_DATASET_TYPE: gslc_paths,
             c.COMPRESSED_GSLC_DATASET_TYPE: compressed_paths,
-            c.GUNW_DATASET_TYPE: gunw_paths,
         }
 
-        # Step 6: block the job until every earlier boundary's compressed GSLC is published. Without this, in a
+        # Step 5: block the job until every earlier boundary's compressed GSLC is published. Without this, in a
         # bulk catch-up every state config is created within seconds, and each would freeze the compressed GSLCs
         # published so far and consume a stale rotation. The trigger rule gates on compressed_gslc_final, which
         # create_state_config derives from this list, and each new compressed GSLC re-evaluates the frame's
@@ -230,7 +217,7 @@ class DispNiKCycleEvaluator:
             self._msg(f"pending compressed GSLCs {len(pending_boundaries)}",
                       f"Pending earlier-boundary compressed GSLCs: {pending_boundaries}")
 
-        # Step 7: create the state config
+        # Step 6: create the state config
         start_time = f"{sensing_date[:4]}-{sensing_date[4:6]}-{sensing_date[6:]}T00:00:00"
         latest_entry = next((entry for entry in reversed(window_entries) if entry[c.IS_COMPLETE]), None)
         _, state_config_metadata = create_state_config(
@@ -263,7 +250,7 @@ class DispNiKCycleEvaluator:
             reason = state_config_metadata.get(c.COMPLETENESS_REASON, "unknown")
             self._msg("state config incomplete", f"State config {state_config_id}: incomplete ({reason})")
 
-        # Step 8: a late date may complete or change later state configs that have not fired
+        # Step 7: a late date may complete or change later state configs that have not fired
         if cascade:
             self._re_evaluate_later_non_final(frame_id, sensing_date)
 
@@ -708,36 +695,6 @@ class DispNiKCycleEvaluator:
         except Exception as e:
             logger.warning(f"Frame {frame_id}: pending-boundary computation failed: {e}. Treating as none pending.")
             return []
-
-    # ------------------------------------------------------------------
-    # GUNWs
-    # ------------------------------------------------------------------
-
-    def _get_gunw_paths(self, frame_id, frame, window_entries, compressed_paths) -> list[str]:
-        """The S3 paths of the GUNWs the job can use, or none.
-
-        The job uses the window's GSLCs without the one that overlaps a compressed GSLC, and the PGE accepts exactly
-        one fewer GUNW than GSLCs, so the GUNWs are those chaining through the dates left (one for each two
-        consecutive dates, or none). A run that drops the overlapping GSLC therefore gets GUNWs only if NISAR made
-        one that spans the dropped date. Looked up on every evaluation, as DISP-S1 resolves its static layers and
-        ionosphere files, and cached per evaluator."""
-        gslc_paths = [path for entry in window_entries for path in entry[c.GSLC_PRODUCT_S3_PATHS]]
-        kept_paths = set(drop_gslcs_overlapping_compressed(gslc_paths, compressed_paths))
-        kept = [entry for entry in window_entries
-                if all(path in kept_paths for path in entry[c.GSLC_PRODUCT_S3_PATHS])]
-        granule_ids = tuple(sorted(entry[c.GSLC_GRANULE_ID] for entry in kept))
-
-        cache_key = (frame_id, granule_ids)
-        if cache_key not in self._gunw_cache:
-            settings = SettingsConf().cfg
-            cmr_hostname, token, _, _, _ = get_cmr_token("OPS", settings)
-            gslcs = [parse_gslc_granule_id(granule_id) for granule_id in granule_ids]
-            granules = select_gunw_granules(frame_id, frame.mode, gslcs, token, cmr_hostname, settings, logger)
-            self._gunw_cache[cache_key] = [granule["s3_url"] for granule in granules]
-
-        gunw_paths = self._gunw_cache[cache_key]
-        self._msg(f"GUNWs {len(gunw_paths)}", f"GUNWs: {len(gunw_paths)} for {len(kept)} GSLCs")
-        return gunw_paths
 
     # ------------------------------------------------------------------
     # Cascades

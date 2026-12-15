@@ -1,6 +1,6 @@
 {
   "index_patterns": ["grq_*_disp_ni-kcycle-state-config-*"],
-  "priority": 7,
+  "priority": 8,
   "template": {
     "aliases": {
       "grq": {}

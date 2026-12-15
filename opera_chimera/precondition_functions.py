@@ -1008,8 +1008,8 @@ class OperaPreConditionFunctions(PreConditionFunctions):
     def get_disp_ni_input_files(self):
         """
         Assigns the S3 paths of the k-set's (historical) or window's (forward)
-        GSLCs, of the compressed GSLCs of the frame's preceding groups and of
-        the GUNWs that chain through the dates to a DISP-NI job.
+        GSLCs and of the compressed GSLCs of the frame's preceding groups to a
+        DISP-NI job.
 
         A GSLC dated on a compressed GSLC's last date is left out, as DISP-S1's
         get_s3_input_filepaths does with a compressed CSLC's: the SAS would pair
@@ -1031,8 +1031,9 @@ class OperaPreConditionFunctions(PreConditionFunctions):
                                                                          compressed_gslc_paths),
             "compressed_gslc_paths": compressed_gslc_paths,
             "last_processed": None,
-            # The schema takes no empty list: without GUNWs the SAS estimates the ionosphere from the GSLCs
-            "gunw_files": product_paths.get("L2_GUNW_NI") or None,
+            # DISP-NI jobs get no GUNWs (ADT, 2026-12): the SAS estimates the ionosphere from the GSLCs. The RunConfig
+            # schema takes a non-empty list or null for gunw_files
+            "gunw_files": None,
         }
 
         logger.info(f"rc_params : {rc_params}")

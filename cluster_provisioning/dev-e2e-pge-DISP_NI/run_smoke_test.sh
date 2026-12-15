@@ -3,9 +3,9 @@
 # DISP-NI historical processing smoke test.
 #
 # Walks frames 26410 (Hawaii), 13217 (Alabama/Mississippi, whose GSLCs mix DHDH
-# and SHSH polarizations) and 8109 (whose GUNWs come both full and partial
+# and SHSH polarizations) and 8109 (whose GSLCs come both full and partial
 # frame) side by side, each through its k-sets (at most MAX_K_SETS) of the
-# whole historical chain on real NISAR GSLCs and GUNWs, as the DISP-S1 smoke
+# whole historical chain on real NISAR GSLCs, as the DISP-S1 smoke
 # test does:
 #
 #   run_disp_ni_historical_processing.py -> gslc_query_hist -> gslc_download
@@ -90,7 +90,7 @@ echo "${SMOKE_INPUTS}"
 k_sets_of() { echo "${SMOKE_INPUTS}" | awk -v frame=$1 '$1 == "k_sets" && $2 == frame {print $3}'; }
 
 # How long to wait for one k-set's PGE job to publish: 2 h plus 2 h per GSLC, 12 h at K=5. ADT's
-# benchmarks without GUNWs are about 9.5 h for 7 GSLCs and 20 h for 14. A simulated job only downloads
+# benchmarks (which have no GUNWs, as the jobs here) are about 9.5 h for 7 GSLCs and 20 h for 14. A simulated job only downloads
 # its inputs, so it gets 2 h.
 if [ "${PGE_SIM_MODE}" = true ]; then
   PGE_WAIT_SECS=$(( 2 * 3600 ))

@@ -485,9 +485,8 @@ only the GSLC mode and coverage the database sets for the frame (any polarizatio
 GSLCs share the one the SAS processes, e.g. DHDH and SHSH as HH), and submits one `gslc_download` job
 for all k dates. The download job gathers the GSLCs (from ASF's S3 by default; downloaded and
 re-uploaded with `--transfer-protocol=https`), adds the compressed GSLCs of the frame's earlier
-k-sets and a GUNW for each two consecutive dates of the k-set (none if one is missing, in which case the
-SAS estimates the ionosphere from the GSLCs), and submits the `SCIFLO_L3_DISP_NI_hist` job, which writes the
-compressed GSLC the next k-set needs.
+k-sets, and submits the `SCIFLO_L3_DISP_NI_hist` job, which writes the compressed GSLC the next k-set needs. The
+job gets no GUNWs: the SAS estimates the ionosphere from the GSLCs (ADT, 2026-12).
 
 A k-set is submitted only once the compressed GSLCs of the k-sets before it are cataloged. Until
 then the frame waits and `frame_blocked_since` records when it started waiting; `pcm_batch.py view`

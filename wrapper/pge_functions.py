@@ -150,8 +150,7 @@ def disp_ni_lineage_metadata(context, work_dir):
     # parameters files were downloaded there by their preconditions
     input_filepaths = (input_file_group["input_file_paths"] + input_file_group["compressed_gslc_paths"]
                        + [dynamic_ancillary_file_group["algorithm_parameters_file"],
-                          dynamic_ancillary_file_group["ionosphere_algorithm_parameters_file"]]
-                       + (dynamic_ancillary_file_group.get("gunw_files") or []))
+                          dynamic_ancillary_file_group["ionosphere_algorithm_parameters_file"]])
     lineage_metadata = [os.path.join(work_dir, basename(path)) for path in input_filepaths]
 
     # The staged DEM and water mask (VRTs plus their tiles)
@@ -579,9 +578,9 @@ def update_disp_ni_runconfig(context, work_dir):
         if dynamic_ancillary_file_group[anc]:
             dynamic_ancillary_file_group[anc] = in_container(dynamic_ancillary_file_group[anc])
 
-    for anc in ('gunw_files', 'troposphere_files'):
-        if dynamic_ancillary_file_group[anc]:
-            dynamic_ancillary_file_group[anc] = [in_container(path) for path in dynamic_ancillary_file_group[anc]]
+    if dynamic_ancillary_file_group['troposphere_files']:
+        dynamic_ancillary_file_group['troposphere_files'] = [
+            in_container(path) for path in dynamic_ancillary_file_group['troposphere_files']]
 
     static_ancillary_file_group = run_config["static_ancillary_file_group"]
     for anc in ('frame_to_bounds_json', 'reference_date_database_json', 'algorithm_parameters_overrides_json'):

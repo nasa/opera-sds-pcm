@@ -1,7 +1,7 @@
 """CRUD operations for DISP-NI forward state-configs.
 
 One state-config type, the DISP-NI counterpart of DISP-S1's K-cycle state config (KSC): it tracks, for a frame and a
-sensing date, whether the k most recent dates ending with it, the compressed GSLCs and the GUNWs are all in place, and
+sensing date, whether the k most recent dates ending with it and the compressed GSLCs are all in place, and
 carries everything the forward DISP-NI job needs. DISP-S1 has a per-date state config too, because a date there waits
 for all its bursts; a DISP-NI date is one GSLC, so there is none.
 

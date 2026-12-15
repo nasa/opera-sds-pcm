@@ -11,7 +11,7 @@ reports each check:
     the date out
   - for each date that fires, from the job's own .catalog.json: the GSLCs and compressed GSLCs it was given are
     the planned number, no GSLC is dated on a compressed GSLC's last date (the overlap the precondition drops), and it got
-    either no GUNWs or one fewer than its GSLCs, which is what the PGE accepts
+    no GUNWs
 
 The frame's product and compressed GSLC counts are checked by check_datasets_file.py (the plan's f<frame>_forward
 dataset counts).
@@ -122,9 +122,8 @@ def check_job_inputs(report, date, catalog, expected):
     overlap = [name for name in gslcs if GSLC_NAME.match(name).group(1) in expected["compressed_last_dates"]]
     report.check(not overlap, f"{date}: no GSLC it was given is dated on a compressed GSLC's last date",
                  f"{date}: its job was given the overlapping GSLC {overlap}")
-    report.check(len(gunws) in (0, max(len(gslcs) - 1, 0)),
-                 f"{date}: its job got {len(gunws)} GUNWs for {len(gslcs)} GSLCs",
-                 f"{date}: its job got {len(gunws)} GUNWs for {len(gslcs)} GSLCs: none, or one fewer, is what the PGE takes")
+    report.check(not gunws, f"{date}: its job got no GUNWs",
+                 f"{date}: its job got {len(gunws)} GUNWs, but DISP-NI jobs get none (ADT, 2026-12)")
 
 
 def fetch_state_configs(eu, frame_id, k, m) -> dict:

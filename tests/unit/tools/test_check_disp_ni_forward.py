@@ -99,14 +99,7 @@ def catalog(gslc_dates, compressed=2, gunws=0):
                                + ["algorithm_parameters.yaml", "dem.vrt"]}
 
 
-def test_a_job_given_the_planned_inputs_passes(checker, report):
-    checker.check_job_inputs(report, "20260428", catalog(["20260323", "20260416", "20260428", "20260507"], gunws=3),
-                             planned())
-
-    assert errors(report) == []
-
-
-def test_a_job_given_no_gunws_passes(checker, report):
+def test_a_job_given_the_planned_inputs_and_no_gunws_passes(checker, report):
     checker.check_job_inputs(report, "20260428", catalog(["20260323", "20260416", "20260428", "20260507"]), planned())
 
     assert errors(report) == []
@@ -116,8 +109,8 @@ def test_a_job_given_no_gunws_passes(checker, report):
     (dict(gslc_dates=["20260323", "20260416", "20260428"]), "given 3 GSLCs, expected 4"),
     (dict(gslc_dates=["20260323", "20260416", "20260428", "20260507"], compressed=1), "given 1 compressed GSLCs"),
     (dict(gslc_dates=["20260323", "20260404", "20260428", "20260507"]), "overlapping GSLC"),
-    (dict(gslc_dates=["20260323", "20260416", "20260428", "20260507"], gunws=2), "got 2 GUNWs for 4 GSLCs"),
-], ids=["gslc-count", "compressed-count", "overlap-not-dropped", "wrong-gunw-count"])
+    (dict(gslc_dates=["20260323", "20260416", "20260428", "20260507"], gunws=3), "got 3 GUNWs, but DISP-NI jobs get none"),
+], ids=["gslc-count", "compressed-count", "overlap-not-dropped", "gunws-given"])
 def test_a_job_given_other_inputs_than_planned_is_an_error(checker, report, args, fragment):
     checker.check_job_inputs(report, "20260428", catalog(**args), planned())
 
