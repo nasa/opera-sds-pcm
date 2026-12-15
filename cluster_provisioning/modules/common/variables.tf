@@ -1176,6 +1176,14 @@ variable "gcov_catalog_ingest_trigger_window" {
   default = 60
 }
 
+variable "gunw_catalog_ingest_trigger_frequency" {
+  default = 30
+}
+
+variable "gunw_catalog_ingest_trigger_window" {
+  default = 60
+}
+
 variable "dswx_ni_expiry_eval_trigger_frequency" {
   default = "rate(60 minutes)"
 }
