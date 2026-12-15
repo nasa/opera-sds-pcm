@@ -40,7 +40,11 @@ RUN \
   # combination diverged from the curated base-image channel state.
   ###
   # Restrict scipy version as v1.18 does not support numpy<2
-  sudo /opt/conda/bin/conda install -y conda poppler gdal eccodes pandas s1reader 'scipy<1.18' 'mgrs<1.6.0' jq && \
+  ###
+  # --solver libmamba: the base image's default solver (rattler) gives up on a
+  # gdal build that needs several installed libraries moved at once, which
+  # libmamba solves. Both ship in the base image.
+  sudo /opt/conda/bin/conda install -y --solver libmamba conda poppler gdal eccodes pandas s1reader 'scipy<1.18' 'mgrs<1.6.0' jq && \
   sudo /opt/conda/bin/conda clean -afy
 EOT
 

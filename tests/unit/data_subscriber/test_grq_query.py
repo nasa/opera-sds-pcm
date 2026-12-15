@@ -1,9 +1,15 @@
+import asyncio
 import logging
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 
+from data_subscriber import grq_query
 from data_subscriber.cmr import Collection
-from data_subscriber.grq_query import _grq_doc_to_granule
+from data_subscriber.grq_query import _grq_doc_to_granule, async_query_grq
+from util.opensearch_helpers import pit_scan
 
 _MISSING = object()
 
@@ -48,3 +54,20 @@ def test_grq_doc_to_granule_missing_polarization_without_pol_files_warns(caplog)
 
     assert granule["polarization"] == []
     assert _GRANULE_ID in caplog.text
+
+
+def test_async_query_grq_scans_the_index_pattern_with_the_built_query(monkeypatch):
+    # autospec keeps the real signature, so a call that pit_scan would reject fails here too
+    scan = create_autospec(pit_scan, return_value=iter([_doc(["VV", "VH"])]))
+    es = MagicMock()
+    monkeypatch.setattr(grq_query, "pit_scan", scan)
+    monkeypatch.setattr(grq_query, "get_grq_es", lambda: SimpleNamespace(es=es))
+    monkeypatch.setattr(grq_query, "_build_grq_query", lambda args, timerange: {"query": {"match_all": {}}})
+    monkeypatch.setattr(grq_query, "_filter_granules", lambda granule, args: [])
+    args = SimpleNamespace(collection=Collection.RTC_S1_V1)
+
+    granules = asyncio.run(async_query_grq(args, "grq_*_l2_rtc_s1-*", {}, None, datetime(2026, 1, 3)))
+
+    scan.assert_called_once_with(es, index="grq_*_l2_rtc_s1-*", query={"query": {"match_all": {}}},
+                                 size=1_000, keep_alive="2m")
+    assert [granule["granule_id"] for granule in granules] == [_GRANULE_ID]
