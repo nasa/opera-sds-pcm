@@ -305,6 +305,7 @@ class GUNWCatalogIngest:
                 "track": parsed_gunw.track_number,
                 "frame": parsed_gunw.frame_number,
                 "track_frame": f'{parsed_gunw.track_number}_{parsed_gunw.frame_number}',  # To simplify querying
+                "processing_type": parsed_gunw.processing_type,
                 "polarization": parsed_gunw.polarization,
                 "bandwidth_mode": parsed_gunw.mode,
                 "reference_cycle": parsed_gunw.reference_cycle,

@@ -37,6 +37,7 @@ GUNW_GRANULE_REGEX = re.compile(
 class GunwGranuleId:
     """The fields of a NISAR GUNW granule id that GUNW selection keys on."""
     granule_id: str
+    processing_type: str
     reference_cycle: int
     secondary_cycle: int
     nisar_frame: str          # <track>_<A|D>_<frame>, e.g. "151_A_011"
@@ -69,6 +70,7 @@ def parse_gunw_granule_id(granule_id: str) -> GunwGranuleId:
 
     return GunwGranuleId(
         granule_id=match.group("id"),
+        processing_type=match.group("processing_type"),
         reference_cycle=int(match.group("reference_cycle")),
         secondary_cycle=int(match.group("secondary_cycle")),
         nisar_frame=f'{match.group("track")}_{match.group("orbit_dir")}_{match.group("nisar_frame")}',
