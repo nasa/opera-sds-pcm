@@ -6,10 +6,7 @@ Features:
 - Restores snapshots with configurable shard settings (from ES templates)
 - Supports merge mode for config indices (containers, job_specs, etc.)
 - Preserves index aliases during restore
-- ISM policy assignments are NOT restored (see the note near the bottom of
-  this docstring) -- run tools/sync_state_config_ilm_policy.py afterward
-
-  # TODO: Should this tool restore ISMs?
+- ISM policy assignments are restored, but progression MAY be lost
 
 Usage:
     python3 restore_snapshot_migrate.py https://<Mozart IP>/mozart_es <repository> <snapshot> [options]
@@ -24,11 +21,12 @@ import requests
 import sys
 import time
 import warnings
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum, auto, StrEnum
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Any
 from urllib.parse import urlparse
 
 from urllib3.connectionpool import InsecureRequestWarning
@@ -342,10 +340,33 @@ def scroll_hits(es_url: str, index: str, batch_size: int = 1000) -> Tuple[Option
 
 
 # =============================================================================
-# Template Loader
+# Template & ISM Loaders
 # =============================================================================
 
-class TemplateLoader:
+class IndexMatcher(ABC):
+    def __init__(self, engine: ESEngine, default=None):
+        self.engine = engine
+        self.default = default
+        self.items: List[Dict] = []
+        self._load()
+
+    @abstractmethod
+    def _load(self):
+        pass
+
+    def _return_value(self, item: Dict):
+        return item
+
+    def get(self, index_name: str) -> Any:
+        """Gets the matching value from an index name"""
+        for item in self.items:
+            for pattern in item["patterns"]:
+                if fnmatch.fnmatch(index_name.lower(), pattern.lower()):
+                    return self._return_value(item)
+        return self.default
+
+
+class TemplateLoader(IndexMatcher):
     """Loads shard settings from ES template files."""
 
     def __init__(
@@ -353,10 +374,13 @@ class TemplateLoader:
             templates_dirs: Path | List[Path],
             engine: ESEngine
     ):
-        self.templates: List[Dict] = []
-        self._load(templates_dirs, engine.prefix())
+        self.templates_dirs = templates_dirs
+        super().__init__(engine, default=DEFAULT_SHARDS)
 
-    def _load(self, templates: Path | List[Path], template_prefix: str) -> None:
+    def _load(self) -> None:
+        template_prefix = self.engine.prefix()
+        templates = self.templates_dirs
+
         if not isinstance(templates, list):
             templates = [templates]
 
@@ -387,7 +411,7 @@ class TemplateLoader:
                     shards = settings.get("index", {}).get("number_of_shards") or settings.get("number_of_shards")
 
                     if patterns and shards:
-                        self.templates.append({
+                        self.items.append({
                             "file": path.name,
                             "patterns": patterns,
                             "shards": int(shards),
@@ -398,15 +422,50 @@ class TemplateLoader:
                 except (KeyError, TypeError, ValueError) as e:
                     log_warn(f"Failed to load {path}: {e}")
 
-        self.templates.sort(key=lambda t: (t["priority"], {"legacy": 0, "composable": 1}.get(t["template_type"])), reverse=True)
+        self.items.sort(key=lambda t: (t["priority"], {"legacy": 0, "composable": 1}.get(t["template_type"])), reverse=True)
+
+    def _return_value(self, item: Dict):
+        return item['shards']
 
     def get_shards(self, index_name: str) -> int:
         """Get target shard count for index based on matching template."""
-        for template in self.templates:
-            for pattern in template["patterns"]:
-                if fnmatch.fnmatch(index_name.lower(), pattern.lower()):
-                    return template["shards"]
-        return DEFAULT_SHARDS
+        return self.get(index_name)
+
+
+class LifecyclePolicyLoader(IndexMatcher):
+    """Loads a cluster's lifecycle policies"""
+
+    def __init__(self, engine: ESEngine, es_url: str):
+        self.es_url = es_url
+        super().__init__(engine)
+
+    def _load(self):
+        if self.engine == ESEngine.OPENSEARCH:
+            # TODO: Should this be paginated? We only have a handfull of policies
+            policies, error = http_request(
+                f'{self.es_url}/_plugins/_ism/policies',
+                method="GET",
+                timeout=60
+            )
+
+            if error:
+                raise RuntimeError(f'failed to load policies: {error}')
+
+            policies = policies.get('policies', [])
+
+            for policy in policies:
+                self.items.append({
+                    "policy_id": policy['policy']['policy_id'],
+                    "patterns": policy['policy']['ism_template'][0]['index_patterns'],
+                    "priority": policy['policy']['ism_template'][0]['priority'],
+                })
+        else:
+            log_warn('ILM reattachment not implemented for Elasticsearch')
+
+        self.items.sort(key=lambda t: t["priority"], reverse=True)
+
+    def _return_value(self, item: Dict):
+        return item['policy_id']
 
 
 # =============================================================================
@@ -436,6 +495,7 @@ class SnapshotMigrator:
         fix_aliases: bool = False,
         keep_shards: bool = False,
         merge_conflict: Optional[str] = None,
+        lifecycle_policies: Optional[LifecyclePolicyLoader] = None,
     ):
         self.es_url = es_url.rstrip("/")
         self.repository = repository
@@ -453,6 +513,7 @@ class SnapshotMigrator:
         self.stats = Stats()
         self.single_node = self._is_single_node()
         self.merge_conflict = merge_conflict or "ignore"
+        self.lifecycle_policies = lifecycle_policies
 
     def _is_single_node(self) -> bool:
         """Check if the cluster has only one data node."""
@@ -638,6 +699,60 @@ class SnapshotMigrator:
             return -1
 
         return result.get('_all', {}).get('primaries', {}).get('docs', {}).get('count', 0)
+
+    def get_policy(self, index_name: str) -> Optional[str]:
+        """Get the ISM policy for an index, if any."""
+        if self.dry_run:
+            return None
+
+        response, _ = http_request(
+            f"{self.es_url}/_plugins/_ism/explain/{index_name}?show_policy=true",
+            method="GET",
+            timeout=60
+        )
+
+        return response.get(index_name, {}).get('policy', {}).get('policy_id', None)
+
+    def set_index_policy(self, index_name: str, old_policy: Optional[str], new_policy: Optional[str]) -> bool:
+        """Set, update or remove an index's ISM policy"""
+        if self.dry_run:
+            if new_policy:
+                log_info(f'[DRY-RUN] Would set ISM policy for {index_name}: {old_policy} -> {new_policy}')
+            elif old_policy:
+                log_info(f'[DRY-RUN] Would remove ISM policy for {index_name} (was {old_policy})')
+            return True
+
+        if new_policy:
+            if old_policy is None:
+                log_info(f'Attaching policy {new_policy} to index {index_name}')
+                response, _ = http_request(
+                    f"{self.es_url}/_plugins/_ism/add/{index_name}",
+                    method="POST",
+                    data={'policy_id': new_policy},
+                    timeout=60
+                )
+                return not response.get('failures', True)
+            else:
+                log_info(f'Updating policy for index {index_name}: {old_policy} -> {new_policy}')
+                response, _ = http_request(
+                    f"{self.es_url}/_plugins/_ism/change_policy/{index_name}",
+                    method="POST",
+                    data={'policy_id': new_policy},
+                    timeout=60
+                )
+                return not response.get('failures', True)
+        elif old_policy:
+            log_info(f'Removing policy for index {index_name} (was {old_policy})')
+            response, _ = http_request(
+                f"{self.es_url}/_plugins/_ism/remove/{index_name}",
+                method="POST",
+                timeout=60
+            )
+            return not response.get('failures', True)
+
+        log_warn('set_index_policy called with no-op')
+        return True
+
 
     # -------------------------------------------------------------------------
     # Reindex
@@ -911,7 +1026,18 @@ class SnapshotMigrator:
             RestoreOp.MERGE: self._do_merge,
             RestoreOp.FIX_ALIASES: self._do_fix_aliases,
         }
-        return handlers[op](name)
+        if not handlers[op](name):
+            return False
+
+        if self.lifecycle_policies:
+            existing_policy = self.get_policy(name)
+            desired_policy = self.lifecycle_policies.get(name)
+
+            if desired_policy != existing_policy:
+                return self.set_index_policy(name, existing_policy, desired_policy)
+            else:
+                log_info('ISM policy correctly set, no further ISM actions needed')
+        return True
 
     def _do_direct(self, name: str) -> bool:
         """Direct restore from snapshot."""
@@ -936,10 +1062,6 @@ class SnapshotMigrator:
         4. Optionally reindex from temp to target
         5. Apply aliases from temp to final index
         6. Delete temp
-
-        Args:
-            use_template_mapping: If True, create index without explicit mappings
-                                  to let OpenSearch apply index templates.
         """
         temp_name = f"restore_temp_{name}"
 
@@ -1066,10 +1188,11 @@ class SnapshotMigrator:
         log_info(f"  Fix aliases: {self.fix_aliases}")
         log_info(f"  Keep shards: {self.keep_shards}")
         log_info(f"  Replicas: {self.replicas}")
-        log_info(f"  Templates: {len(self.templates.templates)} loaded")
+        log_info(f"  Templates: {len(self.templates.items)} loaded")
         log_info(f"  Exclude patterns: {self.exclude_patterns}")
         log_info(f"  Merge patterns: {self.merge_patterns}")
         log_info(f"  Merge conflict behavior: {self.merge_conflict}")
+        log_info(f"  ISM policies: {len(self.lifecycle_policies.items) if self.lifecycle_policies else 0} loaded")
         print()
 
         # Get indices from snapshot
@@ -1235,10 +1358,10 @@ Notes:
     container's package. Missing container/job_spec findings are informational.
     Exit 0 = clean, 1 = findings, 2 = an index couldn't be read or is missing.
   - System indices excluded by default (.kibana*, .opendistro-*, user_rules-*)
-  - ISM policy assignments do NOT YET come over with the restore: this tool
-    excludes .opendistro-ism-config from DEFAULT_EXCLUDE_PATTERNS, and
-    OpenSearch's ism_template priority-based auto-attach only binds a policy
-    at index *creation* time, not on restore.
+  - ISM policies are set/reset based on the cluster's installed templates, but
+    state progression may be lost. This tool excludes .opendistro-ism-config 
+    from DEFAULT_EXCLUDE_PATTERNS, and OpenSearch's ism_template priority-based 
+    auto-attach only binds a policy at index *creation* time, not on restore.
 """
     )
 
@@ -1275,6 +1398,8 @@ Notes:
                              f"nisar-ops-cc-pop1 (default: from {SDS_CONFIG_PATH})")
     parser.add_argument('--es-engine', type=ESEngine, choices=list(ESEngine), default=ESEngine.OPENSEARCH,
                         help="Elasticsearch engine to use (default: %(default)s)")
+    parser.add_argument('--no-ism-reattach', dest="ism_reattach", action="store_false",
+                        help='If set, do ensure ISM policies are reattached')
 
     args = parser.parse_args()
 
@@ -1342,6 +1467,9 @@ Notes:
         fix_aliases=args.fix_aliases,
         keep_shards=args.keep_shards,
         merge_conflict=args.conflict,
+        lifecycle_policies=LifecyclePolicyLoader(
+            args.es_engine, args.es_url.rstrip("/")
+        ) if args.ism_reattach else None,
     )
 
     success = migrator.run(args.indices)
