@@ -82,7 +82,8 @@ class DistDependency:
         self.warn_cmr_rtc_cache_document_count = settings["DIST_S1_TRIGGERING"]["WARN_CMR_RTC_CACHE_DOCUMENT_COUNT"]
         self.min_cmr_rtc_cache_document_date_range_days = settings["DIST_S1_TRIGGERING"]["MIN_CMR_RTC_CACHE_DOCUMENT_DATE_RANGE_DAYS"]
         self.warn_cmr_rtc_cache_document_date_range_days = settings["DIST_S1_TRIGGERING"]["WARN_CMR_RTC_CACHE_DOCUMENT_DATE_RANGE_DAYS"]
-    
+        self.forward_allow_chain_start = settings["DIST_S1_TRIGGERING"].get("FORWARD_ALLOW_CHAIN_START", False)
+
     def should_wait_previous_run(self, download_batch_id, acquisition_ts):
         """
         Check if the current run should wait for the previous run of this tile to complete. Here are the conditions:
@@ -223,6 +224,16 @@ class DistDependency:
                     None,  # latest_hit
                     None  # prev_product_download_batch_id
                 )
+            # running forward-mode standalone
+            if (self.proc_mode == "forward"
+                    and self.forward_allow_chain_start
+                    and not self.tile_has_any_product(tile_id)
+                    and self.find_active_job(prev_product_download_batch_id) is None):
+                self.logger.warning(f"FORWARD_ALLOW_CHAIN_START: {tile_id=} has no DIST-S1 products. Starting forward chain without previous product.")
+                return (
+                    None,  # latest_hit
+                    None  # prev_product_download_batch_id
+                )
             self.logger.error(f"Immediate previous DIST_S1 product not found: {prev_product_download_batch_id=}")
             return (
                 None,  # latest_hit
@@ -260,6 +271,13 @@ class DistDependency:
             # Choose the one with the latest acquisition datetime and production datetime (tiebreak)
             self.logger.warning(f"Multiple DIST-S1 products found for {download_batch_id=}. Choosing the one with the latest ID (acquisition datetime + production datetime).")
         return max(results, key=lambda x: x["_source"]["id"])
+
+    def tile_has_any_product(self, tile_id):
+        results = self.grq_es.search(
+            index=GRQ_ES_DIST_S1_INDEX,
+            body={"query": {"term": {"metadata.mgrs_tile_id.keyword": tile_id}}, "size": 1, "_source": False},
+        )["hits"]["hits"]
+        return bool(results)
 
     def find_active_job(self, download_batch_id):
         """Find an in-flight download or SCIFLO job for a batch, whether submitted in historical or forward mode."""

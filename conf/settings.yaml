@@ -193,6 +193,8 @@ DIST_S1_TRIGGERING:
   COVERAGE_END_DATES:
     S1D:
       - {bursts: "T156-334236..T156-334243", end: "2026-07-29T00:00:00Z"}  # 18HWC AGN 2. last S1D pass 2026-07-28
+  # TESTING ONLY. lets a forward tile with no DIST-S1 products start a chain without a historical prior
+  FORWARD_ALLOW_CHAIN_START: false
 
 # Lambda function name or ARN for a function that takes an OPS reporting dataset as an input and handles it according
 #  to SDS need (such as creating and sending an email to OPS teams)
