@@ -28,3 +28,17 @@ variable "disp_ni_smoke_forward" {
   type    = bool
   default = false
 }
+
+# The CMR collection the smoke test takes its GSLCs from. run_smoke_test.sh sets DISP_NI.GSLC_COLLECTION to it for its
+# run and restores settings.yaml afterward. Validated, as in production, unless the test needs more data than NISAR's
+# validated record has (frame 26410 has 52 provisional GSLCs and a few validated ones, and the test wants 25 or more
+# dates per frame): then NISAR_L2_GSLC_PROVISIONAL_V1.
+variable "disp_ni_smoke_gslc_collection" {
+  type    = string
+  default = "NISAR_L2_GSLC_V1"
+
+  validation {
+    condition     = contains(["NISAR_L2_GSLC_V1", "NISAR_L2_GSLC_PROVISIONAL_V1"], var.disp_ni_smoke_gslc_collection)
+    error_message = "disp_ni_smoke_gslc_collection must be NISAR_L2_GSLC_V1 or NISAR_L2_GSLC_PROVISIONAL_V1"
+  }
+}

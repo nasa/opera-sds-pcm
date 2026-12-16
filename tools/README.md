@@ -513,13 +513,15 @@ of its own k and m.
 
 `run_disp_ni_historical_processing.py` reads the CMR collection from `DISP_NI.GSLC_COLLECTION` in settings.yaml when
 it starts, logs it ("DISP-NI takes its GSLCs from the CMR collection ..."), and sends it to every `gslc_query_hist`
-job as the `--collection-shortname=...` parameter (`gslc_collection`), like the job's other flags. The setting is
-`NISAR_L2_GSLC_PROVISIONAL_V1` while NISAR's validated record is short. To move to validated, set it to
-`NISAR_L2_GSLC_V1` (also what an unset key means, and the default of the `gslc_collection` parameter for a job
-submitted by hand), run `update_opera_packages` and `sds ship`, and restart the script, which reads the setting only
-at startup (the forward `gslc_catalog_ingest` job reads it each time it starts). No new delivery is needed.
-The two collections hold different granules of the
-same dates (other CRIDs), so a frame that already has compressed GSLCs from one needs a decision before the switch.
+job as the `--collection-shortname=...` parameter (`gslc_collection`), like the job's other flags. The setting ships as
+the validated collection, `NISAR_L2_GSLC_V1`, which is also what an unset key means and the default of the
+`gslc_collection` parameter for a job submitted by hand. DISP-NI processes validated GSLCs and never mixes them with
+provisional ones: the two hold different granules of the same dates (other CRIDs), so the compressed GSLCs and state
+configs built from one are not valid for the other. The script reads the setting only at startup, so after a change
+(then `update_opera_packages` and `sds ship`) restart it. The smoke test is the one place provisional is used: it needs
+more dates per frame than NISAR's validated record has, so `run_smoke_test.sh` sets `DISP_NI.GSLC_COLLECTION` from its
+`disp_ni_smoke_gslc_collection` setting (a Terraform variable and a Jenkins choice, validated by default) and its restore
+at the end puts the shipped value back. The forward `gslc_catalog_ingest` job reads the same setting each time it starts.
 
 `m` follows DISP-S1: it is the maximum number of compressed GSLCs a job takes plus one, so
 `"m": 6` means at most 5 (the ICS's M=5). The first k-set of a frame runs with m=1, the second with

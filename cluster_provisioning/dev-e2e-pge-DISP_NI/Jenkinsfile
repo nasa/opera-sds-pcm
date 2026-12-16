@@ -49,6 +49,8 @@ pipeline {
                description: 'Walk without the PGE: each DISP-NI job writes dummy outputs named and counted as the PGE would for its inputs.')
         booleanParam(name: 'DISP_NI_SMOKE_FORWARD', defaultValue: false,
                description: 'Also test forward processing: frames 26410, 13217, 8109 and 60 get GSLCs after the frame database ends, and the historical walk hands each frame\'s leftover dates to forward processing.')
+        choice(name: 'DISP_NI_SMOKE_GSLC_COLLECTION', choices: ['NISAR_L2_GSLC_V1', 'NISAR_L2_GSLC_PROVISIONAL_V1'],
+               description: 'CMR collection the smoke test takes its GSLCs from. Validated, as in production; provisional has more dates per frame, which the test needs while NISAR\'s validated record is short.')
     }
 
     environment {
@@ -210,6 +212,7 @@ disp_ni_smoke_m = ${params.DISP_NI_SMOKE_M}
 disp_ni_smoke_k_sets = ${params.DISP_NI_SMOKE_K_SETS}
 disp_ni_smoke_pge_sim_mode = ${params.DISP_NI_SMOKE_PGE_SIM_MODE}
 disp_ni_smoke_forward = ${params.DISP_NI_SMOKE_FORWARD}
+disp_ni_smoke_gslc_collection = "${params.DISP_NI_SMOKE_GSLC_COLLECTION}"
 
 cnm_r_sqs_arn = {
   dev  = "${env.CNM_R_SQS_ARN_DEV}"

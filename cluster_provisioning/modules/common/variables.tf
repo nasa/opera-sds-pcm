@@ -1143,6 +1143,11 @@ variable "disp_ni_smoke_forward" {
   default = false
 }
 
+variable "disp_ni_smoke_gslc_collection" {
+  type    = string
+  default = "NISAR_L2_GSLC_V1"
+}
+
 variable "hls_provider" {
   default = "LPCLOUD"
 }

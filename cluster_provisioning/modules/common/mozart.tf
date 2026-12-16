@@ -1234,6 +1234,7 @@ disp_ni_smoke_m=${var.disp_ni_smoke_m}
 disp_ni_smoke_k_sets=${var.disp_ni_smoke_k_sets}
 disp_ni_smoke_pge_sim_mode=${var.disp_ni_smoke_pge_sim_mode}
 disp_ni_smoke_forward=${var.disp_ni_smoke_forward}
+disp_ni_smoke_gslc_collection=${var.disp_ni_smoke_gslc_collection}
   EOF
 }
 
