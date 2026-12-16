@@ -17,9 +17,12 @@
 ################################################################
 
 ## GC configuration
--XX:+UseConcMarkSweepGC
--XX:CMSInitiatingOccupancyFraction=75
--XX:+UseCMSInitiatingOccupancyOnly
+# CMS was removed in JDK 14. The "8-13:" prefix makes Logstash apply these
+# flags only when its bundled JDK is 8 through 13; newer JDKs use their
+# default collector (G1) and the indexer still starts.
+8-13:-XX:+UseConcMarkSweepGC
+8-13:-XX:CMSInitiatingOccupancyFraction=75
+8-13:-XX:+UseCMSInitiatingOccupancyOnly
 
 ## Locale
 # Set the locale language

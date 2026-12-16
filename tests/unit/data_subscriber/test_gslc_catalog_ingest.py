@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from data_subscriber.cmr import Collection
 from data_subscriber.gslc import disp_ni_constants as c
 from data_subscriber.gslc.gslc_catalog_ingest import GslcCatalogIngest, parse_frame_ids
 from data_subscriber.gslc.gslc_utils import NisarFrame
@@ -192,7 +193,7 @@ def test_the_timer_queries_by_revision_time_for_every_production_gslc(cmr, inges
     assert params["revision_date"] == "2026-01-01T00:00:00Z,2026-01-02T00:00:00Z"
     assert "temporal" not in params
     assert params["attribute[]"] == ["string,PRODUCTION_PIPELINE,PR"]
-    assert params["ShortName[]"] == ["NISAR_L2_GSLC_PROVISIONAL_V1"]
+    assert params["ShortName[]"] == [Collection.NISAR_GSLC]
 
 
 def test_a_sensing_time_query_uses_the_temporal_extent(cmr, ingester):

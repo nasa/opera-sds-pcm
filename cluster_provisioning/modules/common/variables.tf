@@ -1095,7 +1095,7 @@ variable "pge_releases" {
     "cslc_s1"  = "2.1.4"
     "rtc_s1"   = "2.1.5"
     "dswx_s1"  = "3.0.5"
-    "disp_s1"  = "3.0.15"
+    "disp_s1"  = "3.0.16"
     "dswx_ni"  = "4.0.0"
     "dist_s1"  = "6.0.3"
     "tropo"    = "3.0.0-rc.1.0-tropo"
@@ -1248,6 +1248,14 @@ variable "gslc_catalog_ingest_trigger_frequency" {
 }
 
 variable "gslc_catalog_ingest_trigger_window" {
+  default = 60
+}
+
+variable "gunw_catalog_ingest_trigger_frequency" {
+  default = 30
+}
+
+variable "gunw_catalog_ingest_trigger_window" {
   default = 60
 }
 
@@ -1444,12 +1452,21 @@ variable "ami_versions" {
 variable "default_ami_versions" {
   type = map(string)
   default = {
-    mozart    = "v6.1"
-    metrics   = "v6.1"
-    grq       = "v6.1"
-    factotum  = "v6.1"
-    autoscale = "v5.4.3"
+    mozart    = "v6.20.d"
+    metrics   = "v6.20.d"
+    grq       = "v6.20.d"
+    factotum  = "v6.20.d"
+    autoscale = "v6.20.d"
   }
+}
+
+# Name filter for the AMI lookups. {role} and {version} are substituted per
+# component (mozart, metrics, grq, factotum, verdi); the architecture filter on
+# each lookup picks the x86_64 or arm64 build. AMI lines before 6.20 are named
+# "OL8 All-project {role} {version} *".
+variable "ami_name_pattern" {
+  type    = string
+  default = "OL8 IEMS {role} {version} *"
 }
 
 variable "use_cluster_verdi_ssm" {
