@@ -24,10 +24,11 @@ from pathlib import PurePath
 
 from shapely import to_geojson
 
-from data_subscriber.cmr import Collection, get_cmr_token
+from data_subscriber.cmr import get_cmr_token
 from data_subscriber.gslc import disp_ni_constants as c
 from data_subscriber.gslc.gslc_utils import (GslcGranuleId, NisarFrame, build_gslc_cmr_attributes,
-                                             disp_ni_frame_id_of, localize_disp_ni_frame_db, parse_gslc_granule_id)
+                                             disp_ni_frame_id_of, gslc_collection, localize_disp_ni_frame_db,
+                                             parse_gslc_granule_id)
 from opera_commons.constants import product_metadata as pm
 from opera_commons.logger import get_logger
 from tools.ops.cmr_audit.cmr_client import async_cmr_posts, paramss_to_request_body
@@ -95,7 +96,7 @@ class GslcCatalogIngest:
         params = {
             "sort_key": "start_date",
             "provider": "ASF",
-            "ShortName[]": [Collection.NISAR_GSLC],
+            "ShortName[]": [gslc_collection(self.settings)],
             "token": token,
         }
 

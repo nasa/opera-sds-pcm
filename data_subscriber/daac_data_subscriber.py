@@ -59,7 +59,9 @@ def run(argv: list[str]):
     configure_library_loggers()
 
     # A GSLC query hands each k-set to its own download job, so GSLC has no full subcommand
-    supported_subcommands = {Collection.NISAR_GSLC: ("survey", "query"), Collection.NISAR_GUNW: ("survey",)}
+    supported_subcommands = {Collection.NISAR_GSLC: ("survey", "query"),
+                             Collection.NISAR_GSLC_PROVISIONAL: ("survey", "query"),
+                             Collection.NISAR_GUNW: ("survey",)}
     collection = getattr(args, "collection", None)
     if collection in supported_subcommands and args.subparser_name not in supported_subcommands[collection]:
         raise NotImplementedError(

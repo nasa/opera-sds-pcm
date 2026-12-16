@@ -12,7 +12,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from data_subscriber.cmr import Collection
 from data_subscriber.gslc import disp_ni_constants as c
 from data_subscriber.gslc.gslc_catalog_ingest import GslcCatalogIngest, parse_frame_ids
 from data_subscriber.gslc.gslc_utils import NisarFrame
@@ -193,7 +192,7 @@ def test_the_timer_queries_by_revision_time_for_every_production_gslc(cmr, inges
     assert params["revision_date"] == "2026-01-01T00:00:00Z,2026-01-02T00:00:00Z"
     assert "temporal" not in params
     assert params["attribute[]"] == ["string,PRODUCTION_PIPELINE,PR"]
-    assert params["ShortName[]"] == [Collection.NISAR_GSLC]
+    assert params["ShortName[]"] == ["NISAR_L2_GSLC_V1"]   # settings has no GSLC_COLLECTION, so the validated one
 
 
 def test_a_sensing_time_query_uses_the_temporal_extent(cmr, ingester):
@@ -253,3 +252,22 @@ def test_a_query_with_neither_dates_nor_a_native_id_is_rejected(cmr, ingester):
 ])
 def test_frame_ids_parse_from_the_job_parameter(value, expected):
     assert parse_frame_ids(value) == expected
+
+
+@pytest.mark.parametrize("collection", ["NISAR_L2_GSLC_PROVISIONAL_V1", "NISAR_L2_GSLC_V1"])
+def test_the_query_asks_cmr_for_the_collection_in_settings(cmr, collection):
+    ingester = GslcCatalogIngest({"DISP_NI": {"GSLC_COLLECTION": collection}}, FRAME_DB, es_conn=None)
+
+    ingest(ingester)
+
+    (params,) = cmr.requests[0]
+    assert params["ShortName[]"] == [collection]
+
+
+def test_a_settings_collection_that_is_not_a_gslc_one_stops_the_ingest_before_it_queries(cmr):
+    ingester = GslcCatalogIngest({"DISP_NI": {"GSLC_COLLECTION": "NISAR_L2_GCOV_V1"}}, FRAME_DB, es_conn=None)
+
+    with pytest.raises(ValueError, match="not a NISAR GSLC collection"):
+        ingest(ingester)
+
+    assert cmr.requests == []

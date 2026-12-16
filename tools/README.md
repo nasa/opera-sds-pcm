@@ -511,6 +511,12 @@ are decided; a frame with fewer than k dates has no k-set and no hand-over, as i
 evaluator's rules must use the same k and m as the batch proc, since the script only looks at state configs
 of its own k and m.
 
+The GSLC query job reads the CMR collection from `DISP_NI.GSLC_COLLECTION` in settings.yaml when it starts and
+logs it ("DISP-NI takes its GSLCs from the CMR collection ..."). It is `NISAR_L2_GSLC_PROVISIONAL_V1` while NISAR's
+validated record is short. To move to validated, set it to `NISAR_L2_GSLC_V1` (also what an unset key means), then run
+`update_opera_packages` and `sds ship`: no new delivery is needed. The two collections hold different granules of the
+same dates (other CRIDs), so a frame that already has compressed GSLCs from one needs a decision before the switch.
+
 `m` follows DISP-S1: it is the maximum number of compressed GSLCs a job takes plus one, so
 `"m": 6` means at most 5 (the ICS's M=5). The first k-set of a frame runs with m=1, the second with
 m=2, and so on up to `m`. Set `"no_schedule_download": true` to stop the query jobs from submitting
