@@ -166,11 +166,13 @@ def test_the_collection_a_job_uses_is_logged_with_where_it_came_from(caplog):
         "(the default, as DISP_NI.GSLC_COLLECTION is not set)"]
 
 
-def test_the_shipped_settings_start_on_the_provisional_collection():
-    # The start of the plan: provisional now, validated by editing this one setting once NISAR has enough of it
+def test_the_shipped_settings_use_the_validated_collection():
+    # DISP-NI processes validated GSLCs and never mixes them with provisional ones. Only the smoke test uses
+    # provisional, and it sets that itself for its run (see the run_smoke_test.sh tests below).
     settings = SettingsConf(str(Path(__file__).parents[3] / "conf" / "settings.yaml")).cfg
 
-    assert gslc_collection(settings) == "NISAR_L2_GSLC_PROVISIONAL_V1"
+    assert settings["DISP_NI"]["GSLC_COLLECTION"] == "NISAR_L2_GSLC_V1"
+    assert gslc_collection(settings) == "NISAR_L2_GSLC_V1"
 
 
 def test_the_default_gslc_collection_is_the_validated_one_the_walker_and_the_job_spec_share():

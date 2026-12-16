@@ -24,6 +24,11 @@
 # frame's k-sets are its dates divided by K, at most MAX_K_SETS: at K=5, 5 for
 # frames 26410 (26 dates) and 13217 (25) and 4 for frame 8109 (24).
 #
+# disp_ni_smoke_gslc_collection (default NISAR_L2_GSLC_V1, validated, as in production) is the CMR collection the test
+# takes its GSLCs from. NISAR_L2_GSLC_PROVISIONAL_V1 has far more dates per frame, which the test needs while the
+# validated record is short. The script sets DISP_NI.GSLC_COLLECTION in settings.yaml for its run, and its restore at
+# the end puts the shipped value back.
+#
 # With disp_ni_smoke_pge_sim_mode=true (default false) the PGE is not run: each
 # SCIFLO_L3_DISP_NI job writes dummy outputs, named and counted as the PGE would
 # name them for its inputs, so the walk is tested in hours without the PGE.
@@ -51,6 +56,7 @@ K=${disp_ni_smoke_k:-5}
 M=${disp_ni_smoke_m:-3}
 MAX_K_SETS=${disp_ni_smoke_k_sets:-5}
 PGE_SIM_MODE=${disp_ni_smoke_pge_sim_mode:-false}
+GSLC_COLLECTION=${disp_ni_smoke_gslc_collection:-NISAR_L2_GSLC_V1}
 
 # The batch proc and the expected dataset counts follow from K, M and MAX_K_SETS. Written to /tmp so the
 # checked-in files stay as they are; fails now if a frame has fewer than 2*K dates in the frame database.
@@ -85,6 +91,13 @@ aws s3 cp ${TEST_DIR}/disp_ni_smoke_frame_db.json ${FRAME_DB_S3PATH}
 sed -i "s/^PGE_SIMULATION_MODE: !!bool .*/PGE_SIMULATION_MODE: !!bool ${PGE_SIM_MODE}/" ${SETTINGS}
 sed -i "s|^DISP_NI_CBDB_S3PATH:.*|DISP_NI_CBDB_S3PATH: \"${FRAME_DB_S3PATH}\"|" ${SETTINGS}
 
+# The collection the test takes its GSLCs from. It is validated in the shipped settings.yaml, which is what DISP-NI
+# processes; the test may need provisional, which has more dates per frame. The edit stays inside the DISP_NI block,
+# and the restore at the end of this script puts the shipped value back.
+sed -i "/^DISP_NI:/,/^[A-Za-z]/s|^\([[:space:]]*\)GSLC_COLLECTION:.*|\1GSLC_COLLECTION: \"${GSLC_COLLECTION}\"|" ${SETTINGS}
+grep -qE "^[[:space:]]+GSLC_COLLECTION: \"${GSLC_COLLECTION}\"" ${SETTINGS} || {
+  echo "ERROR: could not set DISP_NI.GSLC_COLLECTION to ${GSLC_COLLECTION} in ${SETTINGS}" 1>&2; exit 1; }
+
 # The ADT static ancillaries (frame-to-bounds, reference dates, algorithm parameters overrides) are
 # not in s3://opera-ancillaries yet, so deploy the smoke test's copies, cut down to the test's frames, and
 # point the DISP_NI settings at them. The edits stay inside the DISP_NI block because DISP_S1 has
@@ -99,7 +112,7 @@ for anc in FRAME_TO_BOUNDS_JSON:disp_ni_smoke_frame_to_bounds.json \
 done
 
 grep -E "^PGE_SIMULATION_MODE:|^DISP_NI_CBDB_S3PATH:" ${SETTINGS}
-sed -n "/^DISP_NI:/,/^[A-Za-z]/p" ${SETTINGS} | grep -E "_JSON:|HISTORICAL:"
+sed -n "/^DISP_NI:/,/^[A-Za-z]/p" ${SETTINGS} | grep -E "_JSON:|HISTORICAL:|GSLC_COLLECTION:"
 
 # The algorithm parameters files are read from s3://opera-ancillaries. Fail now, with a clear message,
 # rather than hours later in the PGE job if one is missing.

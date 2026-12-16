@@ -47,6 +47,8 @@ pipeline {
                description: 'Most k-sets the smoke test historical walk processes per frame, at least 2. A frame with fewer than this many k of dates walks fewer.')
         booleanParam(name: 'DISP_NI_SMOKE_PGE_SIM_MODE', defaultValue: false,
                description: 'Walk without the PGE: each DISP-NI job writes dummy outputs named and counted as the PGE would for its inputs.')
+        choice(name: 'DISP_NI_SMOKE_GSLC_COLLECTION', choices: ['NISAR_L2_GSLC_V1', 'NISAR_L2_GSLC_PROVISIONAL_V1'],
+               description: 'CMR collection the smoke test takes its GSLCs from. Validated, as in production; provisional has more dates per frame, which the test needs while NISAR\'s validated record is short.')
     }
 
     environment {
@@ -207,6 +209,7 @@ disp_ni_smoke_k = ${params.DISP_NI_SMOKE_K}
 disp_ni_smoke_m = ${params.DISP_NI_SMOKE_M}
 disp_ni_smoke_k_sets = ${params.DISP_NI_SMOKE_K_SETS}
 disp_ni_smoke_pge_sim_mode = ${params.DISP_NI_SMOKE_PGE_SIM_MODE}
+disp_ni_smoke_gslc_collection = "${params.DISP_NI_SMOKE_GSLC_COLLECTION}"
 
 cnm_r_sqs_arn = {
   dev  = "${env.CNM_R_SQS_ARN_DEV}"

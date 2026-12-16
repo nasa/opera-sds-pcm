@@ -369,11 +369,12 @@ DISP_NI:
   # The CMR collection DISP-NI takes its GSLCs from, read when run_disp_ni_historical_processing.py starts (which
   # sends it to every GSLC query job), so a change here (then update_opera_packages, sds ship and a restart of that
   # script) needs no new delivery. One of:
-  #   NISAR_L2_GSLC_PROVISIONAL_V1   provisional: NISAR's record so far, which DISP-NI starts on
-  #   NISAR_L2_GSLC_V1               validated: the target, once NISAR has enough of it (an unset key means this)
-  # The two hold different granules of the same dates (other CRIDs), so after a switch a frame can have a GSLC of
-  # each in GRQ and the compressed GSLCs were built from the old ones.
-  GSLC_COLLECTION: "NISAR_L2_GSLC_PROVISIONAL_V1"
+  #   NISAR_L2_GSLC_V1               validated: what DISP-NI processes, and what an unset key means
+  #   NISAR_L2_GSLC_PROVISIONAL_V1   provisional: only the smoke test uses it, as NISAR's validated record is short;
+  #                                  run_smoke_test.sh sets it for its run and restores this file afterward
+  # Never mix them in one venue: the two hold different granules of the same dates (other CRIDs), and the compressed
+  # GSLCs and state configs built from one are not valid for the other.
+  GSLC_COLLECTION: "NISAR_L2_GSLC_V1"
 
   # S3 paths to the algorithm parameters YAML files by processing mode. Jobs get no GUNWs (ADT, 2026-12), so
   # the SAS estimates the ionosphere from the GSLCs and reads the IONOSPHERE file.
