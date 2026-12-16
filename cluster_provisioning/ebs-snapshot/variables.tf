@@ -40,7 +40,7 @@ variable "pge_releases" {
     "cslc_s1"  = "2.1.4"
     "rtc_s1"   = "2.1.5"
     "dswx_s1"  = "3.0.5"
-    "disp_s1"  = "3.0.15"
+    "disp_s1"  = "3.0.16"
     "dswx_ni"  = "4.0.0"
     "dist_s1"  = "6.0.3"
     "tropo"    = "3.0.0-rc.1.0-tropo"
@@ -131,12 +131,12 @@ variable "docker_pwd" {
 
 variable "verdi_ami_version" {
   type = string
-  # Left at v5.3. NISAR and OPERA's own autoscale value are both v5.4.3, but
-  # this only names the transient instance that bakes the snapshot, and neither
-  # version ships the directories the file provisioners need (see the mkdir in
-  # main.tf) -- so aligning it buys nothing and changes a variable the bake has
-  # never run with.
-  default = "v5.3"
+  # The verdi AMI line of the instance that bakes the snapshot. Keep it equal to
+  # the "autoscale" entry of default_ami_versions in modules/common: the volume
+  # holds a Docker data directory, so it is baked with the Docker version the
+  # workers run. The AMI does not ship the directories the file provisioners
+  # need (see the mkdir in main.tf).
+  default = "v6.20.d"
 }
 
 variable "use_s3_uri_structure" {

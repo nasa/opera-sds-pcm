@@ -1,0 +1,39 @@
+{
+  "label": "GUNW-NI Catalog Ingest",
+  "allowed_accounts": ["ops"],
+  "params": [
+    {
+      "name": "start_date",
+      "from": "submitter",
+      "type": "text",
+      "placeholder": "Start date (YYYY-MM-DDTHH:MM:SSZ)"
+    },
+    {
+      "name": "end_date",
+      "from": "submitter",
+      "type": "text",
+      "placeholder": "End date (YYYY-MM-DDTHH:MM:SSZ)"
+    },
+    {
+      "name": "use_temporal",
+      "from": "submitter",
+      "type": "boolean",
+      "default": "false",
+      "optional": true
+    },
+    {
+      "name": "native_id",
+      "from": "submitter",
+      "type": "text",
+      "placeholder": "NISAR_L2_PR_GUNW_037_026_D_078_038_4000_SH_20261201T002302_20261201T002335_20261213T002302_20261213T002336_P05036_N_F_J_001",
+      "optional": true
+    },
+    {
+      "name": "spatial",
+      "from": "submitter",
+      "type": "text",
+      "placeholder": "Spatial constraints for query. Either a bbox min_lon,min_lat,max_lon,max_lat or WKT POLYGON/MULTIPOLYGON",
+      "optional": true
+    }
+  ]
+}
