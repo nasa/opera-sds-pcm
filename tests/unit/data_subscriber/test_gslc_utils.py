@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from data_subscriber.cslc_utils import split_download_batch_id
-from data_subscriber.gslc.gslc_utils import (CbdbDatePhase, CompressedGslcDates, NisarFrame,
+from data_subscriber.gslc.gslc_utils import (DEFAULT_GSLC_COLLECTION, CbdbDatePhase, CompressedGslcDates, NisarFrame,
                                              build_gslc_cmr_attributes, cbdb_date_phase, disp_ni_cbdb_exclusion_enabled,
                                              disp_ni_frame_id_of, disp_ni_processing_mode_enabled,
                                              drop_gslcs_overlapping_compressed, gslc_collection,
@@ -276,3 +276,14 @@ def test_the_shipped_settings_start_on_the_provisional_collection():
     settings = SettingsConf(str(Path(__file__).parents[3] / "conf" / "settings.yaml")).cfg
 
     assert gslc_collection(settings) == "NISAR_L2_GSLC_PROVISIONAL_V1"
+
+
+def test_the_default_gslc_collection_is_the_validated_one_the_walker_and_the_job_spec_share():
+    # The walker's fallback, gslc_collection()'s fallback and the hysds-io default must be one and the same name
+    import json
+
+    hysds_io = json.loads((Path(__file__).parents[3] / "docker" / "hysds-io.json.gslc_query_hist").read_text())
+    (param,) = [p for p in hysds_io["params"] if p["name"] == "gslc_collection"]
+
+    assert DEFAULT_GSLC_COLLECTION == "NISAR_L2_GSLC_V1" == gslc_collection({})
+    assert param["default"] == f"--collection-shortname={DEFAULT_GSLC_COLLECTION}"

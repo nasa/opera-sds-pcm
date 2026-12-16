@@ -35,6 +35,7 @@ DISP_NI_CBDB_SETTINGS_FIELD = "DISP_NI_CBDB_S3PATH"
 DISP_NI_PROCESSING_MODE_SETTINGS_FIELD = "DISP_NI_PROCESSING_MODE_ENABLED"
 DISP_NI_CBDB_EXCLUSION_SETTINGS_FIELD = "DISP_NI_CBDB_EXCLUSION_ENABLED"
 GSLC_COLLECTION_SETTINGS_FIELD = "GSLC_COLLECTION"
+DEFAULT_GSLC_COLLECTION = "NISAR_L2_GSLC_V1"   # validated, which an unset DISP_NI.GSLC_COLLECTION means
 DEFAULT_DISP_NI_CBDB_NAME = "opera-nisar-disp-consistent-gslc.json"
 CBDB_DATA_KEY = "data"
 CBDB_MODE_KEY = "common_mode"
@@ -124,7 +125,7 @@ def gslc_collection(settings: dict | None = None) -> str:
 
     configured = (settings.get("DISP_NI") or {}).get(GSLC_COLLECTION_SETTINGS_FIELD)
     if configured is None:
-        collection, source = Collection.NISAR_GSLC, "the default, as DISP_NI.GSLC_COLLECTION is not set"
+        collection, source = Collection(DEFAULT_GSLC_COLLECTION), "the default, as DISP_NI.GSLC_COLLECTION is not set"
     elif configured in (Collection.NISAR_GSLC, Collection.NISAR_GSLC_PROVISIONAL):
         collection, source = Collection(configured), "DISP_NI.GSLC_COLLECTION in settings.yaml"
     else:
@@ -396,14 +397,3 @@ def cbdb_date_phase(frame: NisarFrame, position: int, k: int) -> CbdbDatePhase:
         return CbdbDatePhase.NO_RUN
 
     return CbdbDatePhase.HISTORICAL if position < whole_groups * k else CbdbDatePhase.FORWARD
-
-
-if __name__ == "__main__":
-    # gslc_query.sh asks for the collection to query: python gslc_utils.py collection. The one line on stdout is the
-    # name; the helper's own log line goes to stderr.
-    import sys
-
-    if sys.argv[1:] == ["collection"]:
-        print(gslc_collection())
-    else:
-        sys.exit("usage: gslc_utils.py collection")

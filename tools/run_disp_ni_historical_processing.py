@@ -66,6 +66,10 @@ logger = logging.getLogger("DISP-NI-HISTORICAL")
 JOB_RELEASE = None
 JOB_SUBMIT_URL = None
 
+# The CMR collection every query job is told to use: DISP_NI.GSLC_COLLECTION in settings.yaml, read once at startup
+# (so a change needs a restart of this script), validated if unset. Set when run as a script.
+GSLC_COLLECTION = gslc_utils.DEFAULT_GSLC_COLLECTION
+
 
 @dataclass
 class KSetAction:
@@ -511,6 +515,7 @@ def build_query_job_params(p, frame_id, s_date, e_date, m):
     '''Build the parameters of a gslc_query_hist job for one k-set window.'''
 
     job_params = {
+        "gslc_collection": f"--collection-shortname={GSLC_COLLECTION}",
         "start_datetime": f"--start-date={convert_datetime(s_date)}",
         "end_datetime": f"--end-date={convert_datetime(e_date)}",
         "endpoint": "--endpoint=OPS",
@@ -615,6 +620,7 @@ if __name__ == "__main__":
     JOB_SUBMIT_URL = f"https://{SETTINGS['MOZART_PVT_IP']}/mozart/api/v0.1/job/submit?enable_dedup=false"
 
     disp_ni_frame_db = gslc_utils.localize_disp_ni_frame_db()
+    GSLC_COLLECTION = gslc_utils.gslc_collection()
     eu = get_grq_es(eu_logger)
 
     while True:

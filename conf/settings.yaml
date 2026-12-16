@@ -384,8 +384,10 @@ DISP_NI:
   # Amount of margin in km to apply to staged ancillaries (DEM/Worldcover)
   ANCILLARY_MARGIN: 50
 
-  # The CMR collection DISP-NI takes its GSLCs from, read by every GSLC query and ingest job when it starts, so a
-  # change here (then update_opera_packages and sds ship) needs no new delivery. One of:
+  # The CMR collection DISP-NI takes its GSLCs from. Historical processing reads it when
+  # run_disp_ni_historical_processing.py starts (which sends it to every GSLC query job), and forward processing when
+  # each gslc_catalog_ingest job starts, so a change here (then update_opera_packages, sds ship and a restart of that
+  # script) needs no new delivery. One of:
   #   NISAR_L2_GSLC_PROVISIONAL_V1   provisional: NISAR's record so far, which DISP-NI starts on
   #   NISAR_L2_GSLC_V1               validated: the target, once NISAR has enough of it (an unset key means this)
   # The two hold different granules of the same dates (other CRIDs), so after a switch a frame can have a GSLC of

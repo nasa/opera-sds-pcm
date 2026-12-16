@@ -162,6 +162,24 @@ def test_k_set_window_covers_its_k_dates_and_m_ramps_up(k_set, m):
     assert action.job_params["no_schedule_download"] == ""
 
 
+def test_the_query_job_is_told_which_gslc_collection_to_use(monkeypatch):
+    # run_disp_ni_historical_processing.py reads DISP_NI.GSLC_COLLECTION once at startup and sends it as a flag, like
+    # the job's other parameters, so the job script and the subscriber read no settings for it
+    monkeypatch.setattr(hist, "GSLC_COLLECTION", "NISAR_L2_GSLC_PROVISIONAL_V1")
+
+    action = hist.form_job_params(make_p(), FRAME, 0, FakeEs(), FRAME_DB)
+
+    assert action.job_params["gslc_collection"] == "--collection-shortname=NISAR_L2_GSLC_PROVISIONAL_V1"
+
+
+def test_the_gslc_collection_defaults_to_the_validated_one():
+    # Until the main block reads the setting, and for a settings.yaml that lacks it
+    assert hist.GSLC_COLLECTION == "NISAR_L2_GSLC_V1"
+    action = hist.form_job_params(make_p(), FRAME, 0, FakeEs(), FRAME_DB)
+
+    assert action.job_params["gslc_collection"] == "--collection-shortname=NISAR_L2_GSLC_V1"
+
+
 def test_no_schedule_download_on_the_batch_proc_reaches_the_query_job():
     action = hist.form_job_params(make_p(no_schedule_download=True), FRAME, 0, FakeEs(), FRAME_DB)
 
