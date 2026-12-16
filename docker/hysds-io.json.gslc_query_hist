@@ -135,6 +135,13 @@
       "optional": true
     },
     {
+      "name": "gslc_collection",
+      "from": "submitter",
+      "placeholder": "e.g. --collection-shortname=NISAR_L2_GSLC_V1",
+      "type": "text",
+      "default": "--collection-shortname=NISAR_L2_GSLC_V1"
+    },
+    {
       "name": "provider",
       "type": "enum",
       "from": "submitter",

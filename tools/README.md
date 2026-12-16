@@ -500,10 +500,13 @@ compressed GSLCs. So `pcm_batch.py create` rejects a `data_start_date` that fall
 after a frame's first k-set (unless `m` is 1). To continue a frame an earlier batch proc processed,
 keep `data_start_date` early and preset the frame's cursor in `frame_states`.
 
-The GSLC query job reads the CMR collection from `DISP_NI.GSLC_COLLECTION` in settings.yaml when it starts and
-logs it ("DISP-NI takes its GSLCs from the CMR collection ..."). It is `NISAR_L2_GSLC_PROVISIONAL_V1` while NISAR's
-validated record is short. To move to validated, set it to `NISAR_L2_GSLC_V1` (also what an unset key means), then run
-`update_opera_packages` and `sds ship`: no new delivery is needed. The two collections hold different granules of the
+`run_disp_ni_historical_processing.py` reads the CMR collection from `DISP_NI.GSLC_COLLECTION` in settings.yaml when
+it starts, logs it ("DISP-NI takes its GSLCs from the CMR collection ..."), and sends it to every `gslc_query_hist`
+job as the `--collection-shortname=...` parameter (`gslc_collection`), like the job's other flags. The setting is
+`NISAR_L2_GSLC_PROVISIONAL_V1` while NISAR's validated record is short. To move to validated, set it to
+`NISAR_L2_GSLC_V1` (also what an unset key means, and the default of the `gslc_collection` parameter for a job
+submitted by hand), run `update_opera_packages` and `sds ship`, and restart the script, which reads the setting only
+at startup. No new delivery is needed. The two collections hold different granules of the
 same dates (other CRIDs), so a frame that already has compressed GSLCs from one needs a decision before the switch.
 
 `m` follows DISP-S1: it is the maximum number of compressed GSLCs a job takes plus one, so

@@ -32,6 +32,7 @@ logger = get_logger()
 
 DISP_NI_CBDB_SETTINGS_FIELD = "DISP_NI_CBDB_S3PATH"
 GSLC_COLLECTION_SETTINGS_FIELD = "GSLC_COLLECTION"
+DEFAULT_GSLC_COLLECTION = "NISAR_L2_GSLC_V1"   # validated, which an unset DISP_NI.GSLC_COLLECTION means
 DEFAULT_DISP_NI_CBDB_NAME = "opera-nisar-disp-consistent-gslc.json"
 CBDB_DATA_KEY = "data"
 CBDB_MODE_KEY = "common_mode"
@@ -109,7 +110,7 @@ def gslc_collection(settings: dict | None = None) -> str:
 
     configured = (settings.get("DISP_NI") or {}).get(GSLC_COLLECTION_SETTINGS_FIELD)
     if configured is None:
-        collection, source = Collection.NISAR_GSLC, "the default, as DISP_NI.GSLC_COLLECTION is not set"
+        collection, source = Collection(DEFAULT_GSLC_COLLECTION), "the default, as DISP_NI.GSLC_COLLECTION is not set"
     elif configured in (Collection.NISAR_GSLC, Collection.NISAR_GSLC_PROVISIONAL):
         collection, source = Collection(configured), "DISP_NI.GSLC_COLLECTION in settings.yaml"
     else:
@@ -277,14 +278,3 @@ def gslc_unique_id(download_batch_id: str, nisar_frame: str) -> str:
     """Catalog id of one GSLC: its batch and NISAR frame, so a reprocessed granule overwrites in place."""
 
     return f"{download_batch_id}_{nisar_frame}"
-
-
-if __name__ == "__main__":
-    # gslc_query.sh asks for the collection to query: python gslc_utils.py collection. The one line on stdout is the
-    # name; the helper's own log line goes to stderr.
-    import sys
-
-    if sys.argv[1:] == ["collection"]:
-        print(gslc_collection())
-    else:
-        sys.exit("usage: gslc_utils.py collection")

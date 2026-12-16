@@ -97,6 +97,10 @@
       "destination": "positional"
     },
     {
+      "name": "gslc_collection",
+      "destination": "positional"
+    },
+    {
       "name": "provider",
       "destination": "positional"
     }
