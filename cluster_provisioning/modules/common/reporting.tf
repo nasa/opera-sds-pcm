@@ -92,7 +92,7 @@ resource "aws_cloudwatch_log_group" "ops_report" {
 
 resource "null_resource" "ops_reporting_enable" {
   count = var.ops_reporting != null ? var.ops_reporting.enabled ? 1 : 0 : 0
-  depends_on = [aws_lambda_function.ops_report, aws_instance.mozart, null_resource.setup_cron_mozart]
+  depends_on = [aws_lambda_function.ops_report, aws_instance.mozart, null_resource.setup_cron_mozart, null_resource.install_pcm_and_pges]
 
   connection {
     type = "ssh"
