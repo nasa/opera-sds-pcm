@@ -39,6 +39,9 @@ class Collection(StrEnum):
     CSLC_S1_STATIC_V1 = "OPERA_L2_CSLC-S1-STATIC_V1"
     NISAR_GCOV = "NISAR_L2_GCOV_V1"
     NISAR_GSLC = "NISAR_L2_GSLC_V1"
+    # DISP-NI reads either, as DISP_NI.GSLC_COLLECTION in settings.yaml says: provisional while NISAR's validated
+    # record is short, then validated. Each entry below mirrors NISAR_GSLC's.
+    NISAR_GSLC_PROVISIONAL = "NISAR_L2_GSLC_PROVISIONAL_V1"
     NISAR_GUNW = "NISAR_L2_GUNW_V1"
 
 class Endpoint(StrEnum):
@@ -85,6 +88,7 @@ COLLECTION_TO_PROVIDER_MAP = {
     Collection.CSLC_S1_STATIC_V1: Provider.ASF.value,
     Collection.NISAR_GCOV: Provider.ASF.value,
     Collection.NISAR_GSLC: Provider.ASF.value,
+    Collection.NISAR_GSLC_PROVISIONAL: Provider.ASF.value,
     Collection.NISAR_GUNW: Provider.ASF.value
 }
 
@@ -102,6 +106,7 @@ COLLECTION_TO_PROVIDER_TYPE_MAP = {
     Collection.CSLC_S1_STATIC_V1: Provider.ASF_CSLC_STATIC.value,
     Collection.NISAR_GCOV: Provider.ASF_NISAR_GCOV.value,
     Collection.NISAR_GSLC: Provider.ASF_NISAR_GSLC.value,
+    Collection.NISAR_GSLC_PROVISIONAL: Provider.ASF_NISAR_GSLC.value,
     # Reuses the generic Provider.ASF purely so this map resolves without a KeyError for the survey
     # subcommand -- only survey is supported for this collection (see the NotImplementedError guard
     # in daac_data_subscriber.py's run()). Provider.ASF also selects the ES catalog class in
@@ -121,6 +126,7 @@ COLLECTION_TO_PRODUCT_TYPE_MAP = {
     Collection.CSLC_S1_STATIC_V1: ProductType.CSLC_STATIC.value,
     Collection.NISAR_GCOV: ProductType.NISAR_GCOV.value,
     Collection.NISAR_GSLC: ProductType.NISAR_GSLC.value,
+    Collection.NISAR_GSLC_PROVISIONAL: ProductType.NISAR_GSLC.value,
     # Deliberately reuses ProductType.SLC purely so this map resolves without a KeyError for the
     # survey subcommand. ProductType.SLC carries real S1-specific behavior (e.g. the IW URL filter and
     # the slc_spatial_catalog ES index in SlcCmrQuery) that does not apply to GUNW, so this value
@@ -141,6 +147,7 @@ COLLECTION_TO_EXTENSIONS_FILTER_MAP = {
     Collection.CSLC_S1_STATIC_V1: ["h5"],
     Collection.NISAR_GCOV: ["h5"],
     Collection.NISAR_GSLC: ["h5"],
+    Collection.NISAR_GSLC_PROVISIONAL: ["h5"],
     Collection.NISAR_GUNW: ["h5"],
     "DEFAULT": ["tif", "h5"]
 }

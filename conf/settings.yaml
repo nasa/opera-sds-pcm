@@ -366,6 +366,14 @@ DISP_NI:
   # Amount of margin in km to apply to staged ancillaries (DEM/Worldcover)
   ANCILLARY_MARGIN: 50
 
+  # The CMR collection DISP-NI takes its GSLCs from, read by every GSLC query job when it starts, so a change here
+  # (then update_opera_packages and sds ship) needs no new delivery. One of:
+  #   NISAR_L2_GSLC_PROVISIONAL_V1   provisional: NISAR's record so far, which DISP-NI starts on
+  #   NISAR_L2_GSLC_V1               validated: the target, once NISAR has enough of it (an unset key means this)
+  # The two hold different granules of the same dates (other CRIDs), so after a switch a frame can have a GSLC of
+  # each in GRQ and the compressed GSLCs were built from the old ones.
+  GSLC_COLLECTION: "NISAR_L2_GSLC_PROVISIONAL_V1"
+
   # S3 paths to the algorithm parameters YAML files by processing mode. Jobs get no GUNWs (ADT, 2026-12), so
   # the SAS estimates the ionosphere from the GSLCs and reads the IONOSPHERE file.
   ALGORITHM_PARAMETERS:

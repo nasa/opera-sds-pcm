@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 from data_subscriber.cslc_utils import split_download_batch_id
-from data_subscriber.gslc.gslc_utils import (NisarFrame, build_gslc_cmr_attributes, gslc_download_batch_id,
-                                             gslc_unique_id, nisar_frame_of, parse_gslc_granule_id,
-                                             process_disp_ni_frame_db)
+from data_subscriber.gslc.gslc_utils import (NisarFrame, build_gslc_cmr_attributes, gslc_collection,
+                                             gslc_download_batch_id, gslc_unique_id, nisar_frame_of,
+                                             parse_gslc_granule_id, process_disp_ni_frame_db)
 from util.conf_util import SettingsConf
 
 TEST_DATA = Path(__file__).parent / "test_data"
@@ -124,3 +124,49 @@ def test_batch_ids_split_like_disp_s1_batch_ids():
     assert batch_id == "f26410_a4"
     assert split_download_batch_id(batch_id) == (26410, 4)
     assert gslc_unique_id(batch_id, "151_A_011") == "f26410_a4_151_A_011"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The GSLC collection DISP-NI queries
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("settings, expected", [
+    ({"DISP_NI": {"GSLC_COLLECTION": "NISAR_L2_GSLC_PROVISIONAL_V1"}}, "NISAR_L2_GSLC_PROVISIONAL_V1"),
+    ({"DISP_NI": {"GSLC_COLLECTION": "NISAR_L2_GSLC_V1"}}, "NISAR_L2_GSLC_V1"),
+], ids=["provisional", "validated"])
+def test_the_gslc_collection_is_the_one_settings_yaml_names(settings, expected):
+    assert gslc_collection(settings) == expected
+
+
+@pytest.mark.parametrize("settings", [{}, {"DISP_NI": {}}, {"DISP_NI": None}],
+                         ids=["no_disp_ni", "no_key", "empty_block"])
+def test_an_unset_gslc_collection_is_the_validated_one(settings):
+    # A venue without the setting must not quietly process the less trusted data
+    assert gslc_collection(settings) == "NISAR_L2_GSLC_V1"
+
+
+@pytest.mark.parametrize("name", ["NISAR_L2_GCOV_V1", "NISAR_L2_GUNW_V1", "NISAR_L2_GSLC_BETA_V1", ""],
+                         ids=["gcov", "gunw", "typo", "empty"])
+def test_a_collection_that_is_not_a_gslc_one_is_refused_instead_of_guessed(name):
+    with pytest.raises(ValueError, match="not a NISAR GSLC collection"):
+        gslc_collection({"DISP_NI": {"GSLC_COLLECTION": name}})
+
+
+def test_the_collection_a_job_uses_is_logged_with_where_it_came_from(caplog):
+    with caplog.at_level("INFO"):
+        gslc_collection({"DISP_NI": {"GSLC_COLLECTION": "NISAR_L2_GSLC_PROVISIONAL_V1"}})
+        gslc_collection({})
+
+    messages = [record.getMessage() for record in caplog.records if "takes its GSLCs" in record.getMessage()]
+    assert messages == [
+        "DISP-NI takes its GSLCs from the CMR collection NISAR_L2_GSLC_PROVISIONAL_V1 "
+        "(DISP_NI.GSLC_COLLECTION in settings.yaml)",
+        "DISP-NI takes its GSLCs from the CMR collection NISAR_L2_GSLC_V1 "
+        "(the default, as DISP_NI.GSLC_COLLECTION is not set)"]
+
+
+def test_the_shipped_settings_start_on_the_provisional_collection():
+    # The start of the plan: provisional now, validated by editing this one setting once NISAR has enough of it
+    settings = SettingsConf(str(Path(__file__).parents[3] / "conf" / "settings.yaml")).cfg
+
+    assert gslc_collection(settings) == "NISAR_L2_GSLC_PROVISIONAL_V1"

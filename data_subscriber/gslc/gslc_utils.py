@@ -26,10 +26,12 @@ from data_subscriber.cslc.disp_s1_phases import parse_sensing_time_list
 from data_subscriber.cslc_utils import (expand_batch_proc_frames, first_k_set_on_or_after, localize_anc_json,
                                         straddles_start_date)
 from util import datasets_json_util
+from util.conf_util import SettingsConf
 
 logger = get_logger()
 
 DISP_NI_CBDB_SETTINGS_FIELD = "DISP_NI_CBDB_S3PATH"
+GSLC_COLLECTION_SETTINGS_FIELD = "GSLC_COLLECTION"
 DEFAULT_DISP_NI_CBDB_NAME = "opera-nisar-disp-consistent-gslc.json"
 CBDB_DATA_KEY = "data"
 CBDB_MODE_KEY = "common_mode"
@@ -86,6 +88,36 @@ class GslcGranuleId:
     @property
     def mode_polarization(self) -> str:
         return f"{self.mode}_{self.polarization}"
+
+
+def gslc_collection(settings: dict | None = None) -> str:
+    """The CMR collection (short name) DISP-NI takes its GSLCs from: DISP_NI.GSLC_COLLECTION in settings.yaml.
+
+    Validated unless settings.yaml says provisional, so a venue that lacks the setting does not quietly process
+    the less trusted data. An unreadable settings.yaml raises, and so does a name that is not a GSLC collection:
+    a query that guesses would catalog nothing, or the wrong granules, without saying why. Always logs the answer,
+    as the one line that says which data a job used.
+
+    Args:
+        settings: the loaded settings.yaml; read from the deployed one if omitted
+    """
+    # Imported here, as cmr.py is heavy and this module's other helpers do not need it
+    from data_subscriber.cmr import Collection
+
+    if settings is None:
+        settings = SettingsConf().cfg
+
+    configured = (settings.get("DISP_NI") or {}).get(GSLC_COLLECTION_SETTINGS_FIELD)
+    if configured is None:
+        collection, source = Collection.NISAR_GSLC, "the default, as DISP_NI.GSLC_COLLECTION is not set"
+    elif configured in (Collection.NISAR_GSLC, Collection.NISAR_GSLC_PROVISIONAL):
+        collection, source = Collection(configured), "DISP_NI.GSLC_COLLECTION in settings.yaml"
+    else:
+        raise ValueError(f"DISP_NI.GSLC_COLLECTION is {configured!r}, which is not a NISAR GSLC collection: use "
+                         f"{Collection.NISAR_GSLC_PROVISIONAL.value} or {Collection.NISAR_GSLC.value}")
+
+    logger.info(f"DISP-NI takes its GSLCs from the CMR collection {collection.value} ({source})")
+    return collection.value
 
 
 @cache
@@ -245,3 +277,14 @@ def gslc_unique_id(download_batch_id: str, nisar_frame: str) -> str:
     """Catalog id of one GSLC: its batch and NISAR frame, so a reprocessed granule overwrites in place."""
 
     return f"{download_batch_id}_{nisar_frame}"
+
+
+if __name__ == "__main__":
+    # gslc_query.sh asks for the collection to query: python gslc_utils.py collection. The one line on stdout is the
+    # name; the helper's own log line goes to stderr.
+    import sys
+
+    if sys.argv[1:] == ["collection"]:
+        print(gslc_collection())
+    else:
+        sys.exit("usage: gslc_utils.py collection")
