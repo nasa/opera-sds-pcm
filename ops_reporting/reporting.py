@@ -5,7 +5,6 @@ from contextlib import ExitStack
 from datetime import datetime, timezone, timedelta
 from os.path import isdir, join
 
-from opera_commons.logger import logger
 from ops_reporting.sources import Duplicates, GithubSource, DAACDeliverySource, get_accountability_cls_for_product
 from ops_reporting.sources.accountability.slc_accountability import SLCAccountability
 from ops_reporting.sources.source import Source

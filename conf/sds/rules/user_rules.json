@@ -415,6 +415,22 @@
       "workflow": "hysds-io-OPS_report_lambda:__TAG__",
       "job_spec": "job-OPS_report_lambda:__TAG__",
       "enable_dedup": true
+    },
+    {
+      "enabled": true,
+      "index_pattern": "grq_*_opera_ops_report_data-*",
+      "job_type": "hysds-io-backfill_job_submitter:__TAG__",
+      "kwargs": "{}",
+      "passthru_query": false,
+      "priority": 0,
+      "query_all": false,
+      "query_string": "{\"bool\": {\"must\": [{\"term\": {\"dataset_type.keyword\": \"OPERA-OPS-REPORT-DATA\"}}]}}",
+      "queue": "factotum-job_worker-small",
+      "rule_name": "trigger-backfill_job_submitter",
+      "username": "hysdsops",
+      "workflow": "hysds-io-backfill_job_submitter:__TAG__",
+      "job_spec": "job-backfill_job_submitter:__TAG__",
+      "enable_dedup": true
     }
   ],
   "mozart": []
