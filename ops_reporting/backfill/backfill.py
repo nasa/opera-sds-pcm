@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Generator, Tuple
 
 from opera_commons.logger import logger
@@ -11,7 +12,7 @@ class Backfill(ABC):
 
     @classmethod
     @abstractmethod
-    def input_granules_from_metadata(cls, metadata: dict, base_url: str) -> Generator[str | dict]:
+    def input_granules_from_metadata(cls, metadata: dict, base_url: str) -> Generator[str | dict, None, None]:
         """
         Parses the input OPS report dataset and yields missing input granules for this product.
 
@@ -43,6 +44,22 @@ class Backfill(ABC):
         pass
 
     @classmethod
+    def _handle_granule_backfill(cls, granule: str | dict) -> Tuple[bool, str, Tuple[bool, str] | None]:
+        if isinstance(granule, dict):
+            granule_id = granule['id']
+        else:
+            granule_id = granule
+
+        should_submit, reason = cls.should_submit_input_granule(granule)
+
+        if should_submit:
+            logger.info(f'Submitting input granule: {granule_id}')
+            return True, granule_id, cls.submit_input_granule(granule)
+        else:
+            logger.info(f'Skipping input granule: {granule_id}: {reason}')
+            return False, granule_id, None
+
+    @classmethod
     def backfill(cls, product_metadata: dict, dataset_urls: list[str]) -> Tuple[int, int]:
         """
         From a given OPS Report metadata document, submit gap-filling jobs for all missing granules for a
@@ -59,24 +76,19 @@ class Backfill(ABC):
         successes = 0
         failures = 0
 
-        for input_granule in cls.input_granules_from_metadata(product_metadata, get_dataset_base_url(dataset_urls)):
-            if isinstance(input_granule, dict):
-                granule_id = input_granule['id']
-            else:
-                granule_id = input_granule
+        with ThreadPoolExecutor() as pool:
+            futures = []
 
-            should_submit, reason = cls.should_submit_input_granule(input_granule)
+            for input_granule in cls.input_granules_from_metadata(product_metadata, get_dataset_base_url(dataset_urls)):
+                futures.append(pool.submit(cls._handle_granule_backfill, input_granule))
 
-            if should_submit:
-                logger.info(f'Submitting input granule: {granule_id}')
-
-                success, err = cls.submit_input_granule(input_granule)
-                if success:
-                    successes += 1
-                else:
-                    logger.error(f'Failed to submit input granule: {granule_id}: {err}')
-                    failures += 1
-            else:
-                logger.info(f'Skipping input granule: {granule_id}: {reason}')
+            for future in as_completed(futures):
+                submitted, granule_id, (success, reason) = future.result()
+                if submitted:
+                    if success:
+                        successes += 1
+                    else:
+                        logger.error(f'Failed to submit input granule: {granule_id}: {reason}')
+                        failures += 1
 
         return successes, failures

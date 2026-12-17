@@ -16,7 +16,7 @@ class HLSBackfill(Backfill):
     _product_type = 'HLS'
 
     @classmethod
-    def input_granules_from_metadata(cls, metadata: dict, base_url: str) -> Generator[str]:
+    def input_granules_from_metadata(cls, metadata: dict, base_url: str) -> Generator[str, None, None]:
         hls_report = metadata['report_data'][_HLS_ACCOUNTABILITY_KEY]
         missing_input_count = hls_report['data']['overall_counts']['hls_to_no_dswx']
 
