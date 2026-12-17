@@ -387,7 +387,7 @@ class TemplateLoader(IndexMatcher):
         for template in templates:
             if not template.exists():
                 log_warn(f"Templates path not found: {template}")
-                return
+                continue
 
             if template.is_dir():
                 templates_paths = sorted(template.glob(f"{template_prefix}_template*.json"))
@@ -766,6 +766,7 @@ class SnapshotMigrator:
 
         while True:
             # Check cluster health before starting
+            log_info('Checking cluster health...')
             health, _ = http_request(f"{self.es_url}/_cluster/health", timeout=30)
             if health:
                 status = health.get("status", "unknown")
@@ -774,6 +775,8 @@ class SnapshotMigrator:
                     time.sleep(30)
                 else:
                     break
+            else:
+                time.sleep(5)
 
         # Initialize scroll.  TODO: Use PIT?
         result, error = http_request(
