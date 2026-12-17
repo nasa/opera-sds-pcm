@@ -18,7 +18,7 @@ from elasticsearch import RequestsHttpConnection
 from more_itertools import chunked
 
 from util.grq_client import get_body
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 
 logging.getLogger("compact_json.formatter").setLevel(level=logging.INFO)

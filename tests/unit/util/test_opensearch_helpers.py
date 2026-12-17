@@ -1,4 +1,4 @@
-"""Tests for util.opensearch_helpers.pit_scan paging."""
+"""Tests for util.opensearch_util.pit_scan paging."""
 
 import copy
 from unittest.mock import MagicMock
@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from opensearchpy.exceptions import RequestError
 
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 INDEX = {"_index": "asc"}
 SHARD_DOC = {"_shard_doc": "asc"}
