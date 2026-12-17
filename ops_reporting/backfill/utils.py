@@ -38,7 +38,7 @@ def get_s3_object(s3_url: str) -> bytes:
     return client.get_object(Bucket=bucket, Key=key)['Body'].read()
 
 
-def s3_text_lines(s3_url: str) -> Generator[str]:
+def s3_text_lines(s3_url: str) -> Generator[str, None, None]:
     buf = StringIO(get_s3_object(s3_url).decode())
 
     for line in buf.readlines():

@@ -19,7 +19,7 @@ class SLCBackfill(Backfill):
     _product_type = 'HLS'
 
     @classmethod
-    def input_granules_from_metadata(cls, metadata: dict, base_url: str) -> Generator[str]:
+    def input_granules_from_metadata(cls, metadata: dict, base_url: str) -> Generator[str, None, None]:
         slc_report = metadata['report_data'][_SLC_ACCOUNTABILITY_KEY]
         rtc_report = metadata['report_data'][_RTC_ACCOUNTABILITY_KEY]
         cslc_report = metadata['report_data'][_CSLC_ACCOUNTABILITY_KEY]
@@ -53,6 +53,7 @@ class SLCBackfill(Backfill):
             '-c', collection,
             '--job-queue', queue,
             '--chunk-size', '1',
+            '--provider', 'ASF',
             '--processing-mode', 'reprocessing',
             '--native-id', input_granule
         ]

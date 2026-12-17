@@ -12,7 +12,7 @@ def run():
     jc = JobContext("_context.json")
     job_context = jc.ctx
 
-    product_metadata = job_context.get('product_metadata')
+    product_metadata = job_context.get('product_metadata')['metadata']
     dataset_urls = job_context.get('dataset_urls')
 
     product_counts = []
