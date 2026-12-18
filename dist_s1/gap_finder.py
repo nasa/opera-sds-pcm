@@ -12,6 +12,7 @@ class StateConfigTD(TypedDict):
     tile_id: str
     agn: int
     aci: int
+    satellite: str
 
 
 dist_s1_lookup_tile_to_agns = {}
@@ -30,6 +31,8 @@ def is_pair_disjoint(pair: tuple[StateConfigTD, StateConfigTD], lookup):
     agn_b = b["agn"]
     aci_a = a["aci"]
     aci_b = b["aci"]
+    satellite_a = a["satellite"]
+    satellite_b = b["satellite"]
 
     agns = lookup[tile_id_a]["agns"]
 
@@ -39,11 +42,15 @@ def is_pair_disjoint(pair: tuple[StateConfigTD, StateConfigTD], lookup):
         else:
             return True
     elif agns_same := indexOf(agns, agn_b) - indexOf(agns, agn_a) == 0:  # for len(agns)==1 / same AGN
-        if adjacent_cycles := abs(aci_b - aci_a) == 1:
+        if same_cycle := abs(aci_b - aci_a) == 0:
+            if satellite_a != satellite_b :  # multiple satellite capture, ignore by treating as no-gap
+                return False
+            return False  # same satellite (duplicate? multiple passes in same cycle?) not a technical gap
+        elif adjacent_cycles := abs(aci_b - aci_a) == 1:
             if adjacent_end_to_beginning := agn_a == agns[-1] and agn_b == agns[0]:
                 return False
             return True
-        return True  # non-adjacent cycles
+        return True  # non-adjacent cycles (i.e. cycle gap)
     else:  # adjacent AGN. check ACI.
         if same_cycle := aci_b == aci_a:
             return False
