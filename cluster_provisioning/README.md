@@ -87,8 +87,14 @@ The CPU architecture of mozart, metrics, grq and factotum follows their `instanc
 
 All four hosts must share one architecture; `terraform plan` fails otherwise. Worker pools are not
 affected: they keep their own instance types and AMI, and mozart stages the verdi, registry and
-logstash images in both architectures to the code bucket. To move a venue back to x86_64, set the
-four `instance_type` values to x86 types (e.g. `r7g.4xlarge` -> `r6i.4xlarge`) and redeploy.
+logstash images in both architectures to the code bucket.
+
+Every venue defaults to x86_64 types. The PCM container image is built for amd64 only, so on a
+Graviton control plane any PCM job that runs on a factotum queue fails with `Exec format error`
+(for example `job-OPS_report_lambda`, which the `trigger-OPS_report_lambda` rule sends to
+`factotum-job_worker-small`). Move a venue to Graviton only once such jobs run on x86_64 workers or
+the PCM image is built for arm64 too: set the four `instance_type` values to Graviton types (e.g.
+`r6i.4xlarge` -> `r7g.4xlarge`) and redeploy. The reverse change moves it back.
 
 The factotum supervisord profile is also chosen from the instance type (`r6i.4xlarge` and
 `r7g.4xlarge` get `supervisord.conf.factotum.small_instance`, `r5.8xlarge` gets `.large_instance`,
