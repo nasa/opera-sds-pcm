@@ -21,7 +21,8 @@ them. Job, worker and log indices keep the rolling 60-day window they have alway
 The preserved set is defined by **exclusion**, not by an allowlist, so an index family introduced
 later is captured by default instead of being silently missed:
 
-    *,-.*,-jobs_accountability_catalog*
+    *,-.*,-jobs_accountability_catalog*,-*_status-*,-user_rules-*,-job_specs,-hysds_ios-*,-containers,-logstash-*,
+    -sdswatch-*,-mozart-logs-*,-factotum-logs-*,-grq-logs-*,-top_queries-*,-job_failed
 
 `-.*` drops system and hidden indices. `jobs_accountability_catalog*` is excluded deliberately:
 the project does not preserve it, and on a busy cluster it is the largest thing in the archive.
@@ -32,10 +33,10 @@ If someone proposes simplifying the pattern to `*,-.*`, that exclusion is the re
 One repository, `snapshot-repo`, at `s3://<es_snapshot_bucket>/<project>-<venue>-<counter>/cluster`,
 holding two policies:
 
-| policy | schedule (UTC) | indices | deletion |
-|---|---|---|---|
-| `hourly-snapshot-grq` | `0 * * * *` | preserved set (above) | none - kept until deleted deliberately |
-| `hourly-snapshot-mozart-metrics` | `30 * * * *` | `*_status-*,user_rules-*,job_specs,hysds_ios-*,containers,logstash-*,sdswatch-*,mozart-logs-*,factotum-logs-*,grq-logs-*` | 60d / min 10 / max 60 |
+| policy                           | schedule (UTC) | indices                                                                                                                                            | deletion                               |
+|----------------------------------|----------------|----------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------|
+| `hourly-snapshot-grq`            | `0 * * * *`    | preserved set (above)                                                                                                                              | none - kept until deleted deliberately |
+| `hourly-snapshot-mozart-metrics` | `30 */2 * * *` | `*_status-*,user_rules-*,job_specs,hysds_ios-*,containers,logstash-*,sdswatch-*,mozart-logs-*,factotum-logs-*,grq-logs-*,job_failed,top_queries-*` | 60d / min 10 / max 60                  |
 
 The half-hour stagger keeps two policies on one repository off the same minute.
 
@@ -142,14 +143,23 @@ curl -k --netrc-file ~/.netrc-os -XPUT "https://<GRQ>:9200/_snapshot/restore-rep
     "region":"us-west-2","role_arn":"<es_bucket_role_arn>","shard_path_type":"FIXED","readonly":true}}'
 
 # 2. pick the newest successful snapshot
+
+# Option 1: Pick the latest snapshot, best for restoring GRQ data in a three-cluster system
 SNAP=$(~/mozart/bin/snapshot_es_data.py --engine opensearch --es-url https://<GRQ>:9200 \
          newest-snapshot --repository restore-repo)
+         
+# Option 2: Pick from a list of snapshots, offers more flexibility in restored data
+~/mozart/bin/snapshot_es_data.py --engine opensearch --es-url https://<GRQ>:9200 \
+         display-snapshots --repository restore-repo
 
-# 3. close -> restore -> reopen
-~/mozart/bin/snapshot_es_data.py --engine opensearch --es-url https://<GRQ>:9200 \
-    close-indices --index-pattern "*,-.*"
-~/mozart/bin/snapshot_es_data.py --engine opensearch --es-url https://<GRQ>:9200 \
-    restore --repository restore-repo --snapshot $SNAP
+  # This prints a table of snapshots in ascending order of creation time, pick one and copy its ID
+
+SNAP=<copied snapshot ID>
+
+# 3. Run restore
+
+python restore_snapshot_migrate.py https://<GRQ>:9200 restore-repo $SNAP 
+
 ~/mozart/bin/snapshot_es_data.py --engine opensearch --es-url https://<GRQ>:9200 \
     open-indices --index-pattern "*,-.*"
 ```

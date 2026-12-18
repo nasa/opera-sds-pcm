@@ -1,6 +1,6 @@
 {
   "policy": {
-    "description": "Rolling Mozart indices from hot -> warm -> cold -> delete",
+    "description": "Rolling Mozart job status indices from hot -> cold -> delete",
     "default_state": "hot",
     "states": [
       {
@@ -8,21 +8,21 @@
         "actions": [],
         "transitions": [
           {
-            "state_name": "warm",
+            "state_name": "cold",
             "conditions": {
-              "min_index_age": "10d"
+              "min_index_age": "20d"
             }
           }
         ]
       },
       {
-        "name": "warm",
+        "name": "cold",
         "actions": [],
         "transitions": [
           {
             "state_name": "delete",
             "conditions": {
-              "min_index_age": "32d"
+              "min_index_age": "50d"
             }
           }
         ]
@@ -37,7 +37,8 @@
       }
     ],
     "ism_template": {
-      "index_patterns": ["*_status*"]
+      "index_patterns": ["job_status-*"],
+      "priority": 100
     }
   }
 }
