@@ -4,8 +4,8 @@ import shutil
 from contextlib import ExitStack
 from datetime import datetime, timezone, timedelta
 from os.path import isdir, join
+from tempfile import TemporaryDirectory
 
-from opera_commons.logger import logger
 from ops_reporting.sources import Duplicates, GithubSource, DAACDeliverySource, get_accountability_cls_for_product
 from ops_reporting.sources.accountability.slc_accountability import SLCAccountability
 from ops_reporting.sources.source import Source
@@ -114,6 +114,8 @@ def run():
         for product in SIMPLE_ACCOUNTABILITY_PRODUCTS
     ]
 
+    bat_cache_dir = TemporaryDirectory()
+
     burst_accountability_sources: list[Source] = [
         get_accountability_cls_for_product(
             'RTC_S1',
@@ -123,7 +125,9 @@ def run():
                 default_accountability_start,
                 default_accountability_end,
                 data_gather_start_time
-            )
+            ),
+            cache_dir=bat_cache_dir.name,
+            push_cache=False,
         ),
         get_accountability_cls_for_product(
             'CSLC_S1',
@@ -133,7 +137,9 @@ def run():
                 default_accountability_start,
                 default_accountability_end,
                 data_gather_start_time
-            )
+            ),
+            cache_dir=bat_cache_dir.name,
+            reuse_cache=True,
         ),
     ]
 
@@ -161,6 +167,7 @@ def run():
 
         # Run the burst sources sequentially to utilize caching between runs
         for source in burst_accountability_sources:
+            stack.enter_context(bat_cache_dir)
             with source:
                 source.run()
                 report_data[source.source_id] = source.results()

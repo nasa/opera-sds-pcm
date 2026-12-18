@@ -72,6 +72,10 @@ class SLCAccountability(Accountability):
         self._clear_cache = kwargs.get('clear_cache', False)
         self._product_result = None
 
+        self._cache_dir = kwargs.get('cache_dir', None)
+        self._reuse_cache = kwargs.get('reuse_cache', False)
+        self._push_cache = kwargs.get('push_cache', True)
+
     def __enter__(self):
         self._tmp_dir = TemporaryDirectory()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='DSWx-S1-Accountability-')
@@ -106,10 +110,10 @@ class SLCAccountability(Accountability):
         if status != 0:
             return None, stderr, 'venv dependencies install'
 
-        cache_dir = os.path.join(self._tmp_dir.name, 'cache')
+        cache_dir = self._cache_dir or os.path.join(self._tmp_dir.name, 'cache')
         os.makedirs(cache_dir, exist_ok=True)
 
-        if self._lts:
+        if self._lts and not self._reuse_cache:
             logger.info('Retrieving request cache')
 
             try:
@@ -167,7 +171,7 @@ class SLCAccountability(Accountability):
         if status != 0:
             return None, stderr, 'audit tool failed'
 
-        if self._lts:
+        if self._lts and self._push_cache:
             logger.info('Pushing request cache')
 
             with tarfile.open(os.path.join(self._tmp_dir.name, CACHE_FILE), 'w:gz') as tar:
