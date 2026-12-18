@@ -1,4 +1,5 @@
 import sys
+from datetime import datetime, timedelta, timezone
 from os import getcwd
 from os.path import join
 from typing import Generator, Tuple
@@ -10,6 +11,7 @@ from .backfill import Backfill
 from .utils import s3_text_lines, get_data_subscriber_script_path
 
 _HLS_ACCOUNTABILITY_KEY = 'ACCOUNTABILITY-DSWx-HLS'
+_LATENCY_CUTOFF = timedelta(hours=2.5)  # TODO: Determine proper cutoff age w/ team
 
 
 class HLSBackfill(Backfill):
@@ -37,6 +39,18 @@ class HLSBackfill(Backfill):
                 yield line
         else:
             logger.info('No missing HLS inputs to submit!')
+
+    @classmethod
+    def should_submit_input_granule(cls, input_granule: str) -> Tuple[bool, str | None]:
+        granule_timestamp = input_granule.split('.')[3]
+        granule_timestamp = datetime.strptime(granule_timestamp, '%Y%jT%H%M%S')
+
+        granule_age = datetime.now(timezone.utc).replace(tzinfo=None) - granule_timestamp
+
+        if granule_age < _LATENCY_CUTOFF:
+            return False, f'Granule is too new: {granule_age}'
+
+        return True, ''
 
     @classmethod
     def submit_input_granule(cls, input_granule: str) -> Tuple[bool, str]:

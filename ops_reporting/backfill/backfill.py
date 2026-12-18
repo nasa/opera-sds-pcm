@@ -83,8 +83,9 @@ class Backfill(ABC):
                 futures.append(pool.submit(cls._handle_granule_backfill, input_granule))
 
             for future in as_completed(futures):
-                submitted, granule_id, (success, reason) = future.result()
+                submitted, granule_id, outcome = future.result()
                 if submitted:
+                    success, reason = outcome
                     if success:
                         successes += 1
                     else:

@@ -1,4 +1,5 @@
 import sys
+from datetime import datetime, timedelta, timezone
 from itertools import chain
 from os import getcwd
 from os.path import join
@@ -13,6 +14,7 @@ from .utils import s3_text_lines, get_data_subscriber_script_path
 _SLC_ACCOUNTABILITY_KEY = 'ACCOUNTABILITY-s1-slc'
 _RTC_ACCOUNTABILITY_KEY = 'ACCOUNTABILITY-RTC-S1'
 _CSLC_ACCOUNTABILITY_KEY = 'ACCOUNTABILITY-CSLC-S1'
+_LATENCY_CUTOFF = timedelta(hours=12)  # TODO: Determine proper cutoff age w/ team
 
 
 class SLCBackfill(Backfill):
@@ -37,6 +39,18 @@ class SLCBackfill(Backfill):
                 yield line
         else:
             logger.info('No missing SLC inputs to submit!')
+
+    @classmethod
+    def should_submit_input_granule(cls, input_granule: str) -> Tuple[bool, str | None]:
+        granule_timestamp = input_granule[33:48]
+        granule_timestamp = datetime.strptime(granule_timestamp, '%Y%m%dT%H%M%S')
+
+        granule_age = datetime.now(timezone.utc).replace(tzinfo=None) - granule_timestamp
+
+        if granule_age < _LATENCY_CUTOFF:
+            return False, f'Granule is too new: {granule_age}'
+
+        return True, ''
 
     @classmethod
     def submit_input_granule(cls, input_granule: str) -> Tuple[bool, str]:
