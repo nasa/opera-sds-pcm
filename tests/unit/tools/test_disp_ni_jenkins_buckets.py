@@ -17,8 +17,8 @@ TFVARS_NAME = {"rs": "dataset_bucket", "cc": "code_bucket", "triage": "triage_bu
 
 
 def test_the_form_offers_both_namings_with_the_fwd_one_first():
-    assert "choice(name: 'BUCKET_NAMES', choices: ['opera-dev-<type>-fwd-<VENUE>', 'opera-dev-<type>-<VENUE>']" \
-        in JENKINSFILE
+    assert ("choice(name: 'BUCKET_NAMES', choices: lastFirst('BUCKET_NAMES', "
+            "['opera-dev-<type>-fwd-<VENUE>', 'opera-dev-<type>-<VENUE>'])") in JENKINSFILE
 
 
 def test_the_suffix_is_never_empty_and_an_unset_choice_means_fwd():
