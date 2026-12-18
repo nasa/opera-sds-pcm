@@ -37,6 +37,8 @@ pipeline {
                description: 'Lambda package release/branch.')
         string(name: 'JENKINS_API_USER', defaultValue: '',
                description: 'Jenkins username that owns the JENKINS_API_KEY credential. Used for jenkins-cli reload-configuration.')
+        choice(name: 'BUCKET_NAMES', choices: ['opera-dev-<type>-fwd-<VENUE>', 'opera-dev-<type>-<VENUE>'],
+               description: 'Names of the S3 buckets the cluster uses (rs, cc, triage, lts, isl, osl). The -fwd- ones are what the DISP-S1 pipelines use; pick the other for a venue that only has opera-dev-<type>-<VENUE> buckets, as a manual run\'s terraform.tfvars names them. A destroy must use the same choice as its apply.')
         booleanParam(name: 'PURGE_BUCKETS', defaultValue: false,
                description: 'Purge S3 buckets (RS, LTS, triage, code, ISL, OSL) before terraform apply. Use when reusing a venue with leftover data from previous runs.')
         string(name: 'DISP_NI_SMOKE_K', defaultValue: '5',
@@ -127,6 +129,11 @@ pipeline {
 
                     env.TF_STATE_KEY = "${TF_STATE_PREFIX}/${params.VENUE}-${env.COUNTER}/terraform.tfstate"
 
+                    // The buckets are named opera-dev-<type>-<BUCKET_SUFFIX>. Unset (a build started before this
+                    // parameter existed) means the -fwd- names, which are also what the module uses by default.
+                    def plainBucketNames = (params.BUCKET_NAMES ?: 'opera-dev-<type>-fwd-<VENUE>') == 'opera-dev-<type>-<VENUE>'
+                    env.BUCKET_SUFFIX = plainBucketNames ? "${params.VENUE}" : "fwd-${params.VENUE}"
+
                     echo """
 ============================================================
 DISP-NI E2E Test — ${params.ACTION.toUpperCase()}
@@ -134,6 +141,7 @@ DISP-NI E2E Test — ${params.ACTION.toUpperCase()}
 Venue:       ${params.VENUE}
 Counter:     ${env.COUNTER}
 PCM Branch:  ${params.PCM_BRANCH}
+Buckets:     opera-dev-<type>-${env.BUCKET_SUFFIX}
 State:       s3://${env.TF_STATE_BUCKET}/${env.TF_STATE_KEY}
 ============================================================
 """
@@ -235,6 +243,13 @@ podaac_aws_account_ids = [
 cluster_type = "forward"
 use_daac_cnm_r = false
 
+dataset_bucket = "opera-dev-rs-${env.BUCKET_SUFFIX}"
+code_bucket = "opera-dev-cc-${env.BUCKET_SUFFIX}"
+triage_bucket = "opera-dev-triage-${env.BUCKET_SUFFIX}"
+lts_bucket = "opera-dev-lts-${env.BUCKET_SUFFIX}"
+isl_bucket = "opera-dev-isl-${env.BUCKET_SUFFIX}"
+osl_bucket = "opera-dev-osl-${env.BUCKET_SUFFIX}"
+
 git_auth_key = "${GIT_AUTH_KEY}"
 jenkins_api_user = "${params.JENKINS_API_USER}"
 jenkins_api_key = "${JENKINS_API_KEY}"
@@ -287,15 +302,10 @@ artifactory_fn_api_key = "${ARTIFACTORY_CREDS_PSW}"
             }
             steps {
                 script {
-                    def venue = params.VENUE
-                    def buckets = [
-                        "opera-dev-rs-fwd-${venue}",
-                        "opera-dev-lts-fwd-${venue}",
-                        "opera-dev-triage-fwd-${venue}",
-                        "opera-dev-cc-fwd-${venue}",
-                        "opera-dev-isl-fwd-${venue}",
-                        "opera-dev-osl-fwd-${venue}",
-                    ]
+                    // The same buckets the cluster is given (Resolve Parameters)
+                    def buckets = ["rs", "lts", "triage", "cc", "isl", "osl"].collect { type ->
+                        "opera-dev-${type}-${env.BUCKET_SUFFIX}"
+                    }
                     for (bucket in buckets) {
                         echo "Purging s3://${bucket}/"
                         sh "aws s3 rm s3://${bucket}/ --recursive || true"
