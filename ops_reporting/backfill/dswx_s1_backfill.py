@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from os.path import join
 from typing import Generator, Tuple
 
@@ -10,6 +10,7 @@ from .backfill import Backfill
 from .utils import s3_text_lines
 
 _DSWX_S1_ACCOUNTABILITY_KEY = 'ACCOUNTABILITY-DSWx-S1'
+_LATENCY_CUTOFF = timedelta(hours=3)  # TODO: Determine proper cutoff age w/ team
 
 
 class DSWX_S1_Backfill(Backfill):
@@ -37,6 +38,18 @@ class DSWX_S1_Backfill(Backfill):
                 yield line
         else:
             logger.info('No missing RTC for DSWx-S1 inputs to submit!')
+
+    @classmethod
+    def should_submit_input_granule(cls, input_granule: str) -> Tuple[bool, str | None]:
+        granule_timestamp = input_granule.split('_')[4]
+        granule_timestamp = datetime.strptime(granule_timestamp, '%Y%m%dT%H%M%SZ')
+
+        granule_age = datetime.now(timezone.utc).replace(tzinfo=None) - granule_timestamp
+
+        if granule_age < _LATENCY_CUTOFF:
+            return False, f'Granule is too new: {granule_age}'
+
+        return True, ''
 
     @classmethod
     def submit_input_granule(cls, input_granule: str) -> Tuple[bool, str]:
