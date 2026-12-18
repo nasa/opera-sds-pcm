@@ -107,5 +107,6 @@ def test_the_terraform_variable_reaches_the_smoke_test_config_on_mozart():
 def test_jenkins_offers_validated_first_and_passes_the_choice_on():
     jenkinsfile = (SMOKE / "Jenkinsfile").read_text()
 
-    assert f"choices: ['{VALIDATED}', '{PROVISIONAL}']" in jenkinsfile
+    # Validated first, so it is the default until a build picks the other (the form remembers the last run)
+    assert f"lastFirst('DISP_NI_SMOKE_GSLC_COLLECTION', ['{VALIDATED}', '{PROVISIONAL}'])" in jenkinsfile
     assert 'disp_ni_smoke_gslc_collection = "${params.DISP_NI_SMOKE_GSLC_COLLECTION}"' in jenkinsfile

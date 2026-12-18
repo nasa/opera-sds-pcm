@@ -1,3 +1,32 @@
+// The form remembers the last run: each setting defaults to what the previous build of this job used, so a venue's
+// values are typed once and pre-filled from then on, without being written into this file. A setting the previous
+// build did not have falls back to its default here. ACTION, COUNTER and PURGE_BUCKETS always start from their
+// defaults, so a destroy or a bucket purge is never pre-selected.
+def lastOr(String name, String fallback) {
+    def last = params.get(name)
+    return (last != null && last.toString() != '') ? last.toString() : fallback
+}
+
+def lastOrBool(String name, boolean fallback) {
+    def last = params.get(name)
+    return last != null ? (last == true || last.toString() == 'true') : fallback
+}
+
+// A choice defaults to its first entry, so the previous build's pick goes first
+def lastFirst(String name, List<String> choices) {
+    def last = params.get(name)?.toString()
+    if (last == null || !choices.contains(last)) {
+        return choices
+    }
+    def ordered = [last]
+    for (choice in choices) {
+        if (choice != last) {
+            ordered.add(choice)
+        }
+    }
+    return ordered
+}
+
 pipeline {
     agent { label 'master' }
 
@@ -15,43 +44,43 @@ pipeline {
                description: 'apply: provision cluster + run smoke test + destroy on success. destroy: tear down a specific cluster by counter.')
         string(name: 'COUNTER', defaultValue: '',
                description: 'Required for destroy action. The 4-char counter from the failed build. Leave empty for apply (auto-generated).')
-        string(name: 'VENUE', defaultValue: '',
+        string(name: 'VENUE', defaultValue: lastOr('VENUE', ''),
                description: 'User/venue for AWS resource resolution (security groups, buckets).')
         // SSH_KEY_CRED_ID is defined as a job-level Credentials Parameter
         // in the Jenkins UI (type: SSH Username with private key).
         // JENKINS_API_KEY_CRED_ID is defined as a job-level Credentials Parameter
         // in the Jenkins UI (type: Secret text).
-        string(name: 'AWS_KEYPAIR_NAME', defaultValue: 'pcmdev',
+        string(name: 'AWS_KEYPAIR_NAME', defaultValue: lastOr('AWS_KEYPAIR_NAME', 'pcmdev'),
                description: 'AWS EC2 keypair name. Must match the selected SSH key credential.')
-        string(name: 'PCM_BRANCH', defaultValue: 'develop',
+        string(name: 'PCM_BRANCH', defaultValue: lastOr('PCM_BRANCH', 'develop'),
                description: 'opera-sds-pcm branch to deploy.')
-        string(name: 'PCM_COMMONS_BRANCH', defaultValue: 'develop',
+        string(name: 'PCM_COMMONS_BRANCH', defaultValue: lastOr('PCM_COMMONS_BRANCH', 'develop'),
                description: 'pcm_commons branch.')
-        string(name: 'PRODUCT_DELIVERY_BRANCH', defaultValue: 'develop',
+        string(name: 'PRODUCT_DELIVERY_BRANCH', defaultValue: lastOr('PRODUCT_DELIVERY_BRANCH', 'develop'),
                description: 'CNM_product_delivery branch.')
-        string(name: 'BACH_API_BRANCH', defaultValue: 'develop',
+        string(name: 'BACH_API_BRANCH', defaultValue: lastOr('BACH_API_BRANCH', 'develop'),
                description: 'opera-sds-bach-api branch.')
-        string(name: 'BACH_UI_BRANCH', defaultValue: 'develop',
+        string(name: 'BACH_UI_BRANCH', defaultValue: lastOr('BACH_UI_BRANCH', 'develop'),
                description: 'opera-sds-bach-ui branch.')
-        string(name: 'LAMBDA_PACKAGE_RELEASE', defaultValue: 'develop',
+        string(name: 'LAMBDA_PACKAGE_RELEASE', defaultValue: lastOr('LAMBDA_PACKAGE_RELEASE', 'develop'),
                description: 'Lambda package release/branch.')
-        string(name: 'JENKINS_API_USER', defaultValue: '',
+        string(name: 'JENKINS_API_USER', defaultValue: lastOr('JENKINS_API_USER', ''),
                description: 'Jenkins username that owns the JENKINS_API_KEY credential. Used for jenkins-cli reload-configuration.')
-        choice(name: 'BUCKET_NAMES', choices: ['opera-dev-<type>-fwd-<VENUE>', 'opera-dev-<type>-<VENUE>'],
+        choice(name: 'BUCKET_NAMES', choices: lastFirst('BUCKET_NAMES', ['opera-dev-<type>-fwd-<VENUE>', 'opera-dev-<type>-<VENUE>']),
                description: 'Names of the S3 buckets the cluster uses (rs, cc, triage, lts, isl, osl). The -fwd- ones are what the DISP-S1 pipelines use; pick the other for a venue that only has opera-dev-<type>-<VENUE> buckets, as a manual run\'s terraform.tfvars names them. A destroy must use the same choice as its apply.')
         booleanParam(name: 'PURGE_BUCKETS', defaultValue: false,
                description: 'Purge S3 buckets (RS, LTS, triage, code, ISL, OSL) before terraform apply. Use when reusing a venue with leftover data from previous runs.')
-        string(name: 'DISP_NI_SMOKE_K', defaultValue: '5',
+        string(name: 'DISP_NI_SMOKE_K', defaultValue: lastOr('DISP_NI_SMOKE_K', '5'),
                description: 'k of the smoke test historical walk. Each frame in the frame database needs at least 2 x k dates.')
-        string(name: 'DISP_NI_SMOKE_M', defaultValue: '3',
+        string(name: 'DISP_NI_SMOKE_M', defaultValue: lastOr('DISP_NI_SMOKE_M', '3'),
                description: 'm of the smoke test historical walk. At least 2, so each k-set waits on the one before.')
-        string(name: 'DISP_NI_SMOKE_K_SETS', defaultValue: '5',
+        string(name: 'DISP_NI_SMOKE_K_SETS', defaultValue: lastOr('DISP_NI_SMOKE_K_SETS', '5'),
                description: 'Most k-sets the smoke test historical walk processes per frame, at least 2. A frame with fewer than this many k of dates walks fewer.')
-        booleanParam(name: 'DISP_NI_SMOKE_PGE_SIM_MODE', defaultValue: false,
+        booleanParam(name: 'DISP_NI_SMOKE_PGE_SIM_MODE', defaultValue: lastOrBool('DISP_NI_SMOKE_PGE_SIM_MODE', false),
                description: 'Walk without the PGE: each DISP-NI job writes dummy outputs named and counted as the PGE would for its inputs.')
-        booleanParam(name: 'DISP_NI_SMOKE_FORWARD', defaultValue: false,
+        booleanParam(name: 'DISP_NI_SMOKE_FORWARD', defaultValue: lastOrBool('DISP_NI_SMOKE_FORWARD', false),
                description: 'Also test forward processing: frames 26410, 13217, 8109 and 60 get GSLCs after the frame database ends, and the historical walk hands each frame\'s leftover dates to forward processing.')
-        choice(name: 'DISP_NI_SMOKE_GSLC_COLLECTION', choices: ['NISAR_L2_GSLC_V1', 'NISAR_L2_GSLC_PROVISIONAL_V1'],
+        choice(name: 'DISP_NI_SMOKE_GSLC_COLLECTION', choices: lastFirst('DISP_NI_SMOKE_GSLC_COLLECTION', ['NISAR_L2_GSLC_V1', 'NISAR_L2_GSLC_PROVISIONAL_V1']),
                description: 'CMR collection the smoke test takes its GSLCs from. Validated, as in production; provisional has more dates per frame, which the test needs while NISAR\'s validated record is short.')
     }
 
