@@ -38,8 +38,8 @@ def run():
     logger.info(f'Backfilling done. {total_successes:,} successes, {total_failures:,} failures')
     create_info_message_files(
         f'Backfilling: {total_successes:,} successes, {total_failures:,} failures',
-        [f'{product_type} backfill: {successes:,} successes, {failures:,} failures' for
-         product_type, successes, failures in product_counts]
+        '\n'.join([f'{product_type} backfill: {successes:,} successes, {failures:,} failures' for
+                   product_type, successes, failures in product_counts])
     )
 
 
