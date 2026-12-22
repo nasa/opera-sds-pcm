@@ -144,7 +144,7 @@ variable "mozart" {
   type = map(string)
   default = {
     name          = "mozart"
-    instance_type = "m7g.4xlarge"
+    instance_type = "m5.4xlarge"
     root_dev_size = 2000
     private_ip    = "100.104.40.20"
     public_ip     = ""
@@ -156,7 +156,7 @@ variable "metrics" {
   type = map(string)
   default = {
     name          = "metrics"
-    instance_type = "r7g.4xlarge"
+    instance_type = "r5.4xlarge"
     root_dev_size = 2000
     private_ip    = ""
     public_ip     = ""
@@ -168,7 +168,7 @@ variable "grq" {
   type = map(string)
   default = {
     name          = "grq"
-    instance_type = "r7g.4xlarge"
+    instance_type = "r5.4xlarge"
     root_dev_size = 2000
     private_ip    = ""
     public_ip     = ""
@@ -180,9 +180,10 @@ variable "factotum" {
   type = map(string)
   default = {
     name          = "factotum"
-    instance_type = "r7g.4xlarge"
-    # This venue runs the default supervisord.conf.factotum. Without this key
-    # the r7g.4xlarge type would select the small-instance profile.
+    instance_type = "r5.4xlarge"
+    # This venue runs the default supervisord.conf.factotum. The key keeps it
+    # that way if the type changes to one that selects another profile
+    # (r6i.4xlarge and r7g.4xlarge select the small-instance one).
     supervisord_profile = "default"
     root_dev_size       = 750
     data                = "/data"
