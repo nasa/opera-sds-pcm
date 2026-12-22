@@ -8,20 +8,22 @@ import argparse
 import json
 import sys
 from collections import defaultdict
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 from functools import partial
 from itertools import pairwise
 from logging import Logger
 from pathlib import Path
 
+from dateutil.parser import isoparse
 from more_itertools import first
 
 from data_subscriber.dist_s1_utils import localize_dist_burst_db
 from data_subscriber.rtc_for_dist.dist_dependency import DistDependency
 from data_subscriber.rtc_for_dist.rtc_batch_evaluator import DownloadJobSubmitter
 from data_subscriber.rtc_for_dist.rtc_for_dist_catalog import RTCForDistProductCatalog
-from dist_s1 import forward_state_config_dao as dao, gap_finder
+from dist_s1 import forward_state_config_dao as dao
 from opera_commons.logger import get_logger, configure_library_loggers
+from rtc_utils import granule_id_to_acquisition_timestamp, granule_id_to_burst_id
 from util.conf_util import SettingsConf
 from util.ctx_util import JobContext
 from util.exec_util import exec_wrapper
@@ -34,6 +36,10 @@ settings: dict = None
 
 to_json = partial(json.dumps, indent=2)
 """json.dumps with default params"""
+
+PASS_INTERVAL = timedelta(days=12)
+# passes of two different (AGN, satellite) sequences of one tile are at least half an orbit (~49 min) apart
+PASS_TOLERANCE = timedelta(minutes=30)
 
 @exec_wrapper
 def main():
@@ -79,7 +85,7 @@ def evaluate(filter_tile_id):
     logger.info(f"{len(submittable_tile_ids)=}")
     results["tiles_pending"] = submittable_tile_ids
 
-    # Group by tile_id. sort chronologically using agi + agn
+    # Group by tile_id. sort chronologically by acquisition time
     tile_to_state_configs = defaultdict(list)
     for tile_id in submittable_tile_ids:
         logger.info(f"{tile_id=}")
@@ -89,31 +95,29 @@ def evaluate(filter_tile_id):
             continue
         tile_to_state_configs[tile_id].extend(tile_state_configs)
     for t in tile_to_state_configs:
-        tile_to_state_configs[t].sort(key=lambda sc: (sc["aci"], sc["agn"]))
+        tile_to_state_configs[t].sort(key=acquisition_ts)
 
-    gap_finder.init_lookup()
+    triggering = settings["DIST_S1_TRIGGERING"]
+    satellite_end_dates = {s: isoparse(d) for s, d in triggering.get("SATELLITE_END_DATES", {}).items()}
+    coverage_end_dates = {
+        s: [(parse_burst_range(r["bursts"]), isoparse(r["end"])) for r in ranges]
+        for s, ranges in triggering.get("COVERAGE_END_DATES", {}).items()
+    }
     for t in list(tile_to_state_configs.keys()):
-        scs = tile_to_state_configs[t]
-        scs_pairwise = pairwise(scs)
-        for pair in scs_pairwise:
-            try:
-                if gap_finder.is_pair_disjoint(pair, gap_finder.dist_s1_lookup_tile_to_agns):
-                    a, b = pair
-                    logger.info(f'Skipping tile_id={t}. pair disjoint. {a["batch_id"]=}, {b["batch_id"]=}')
-                    del tile_to_state_configs[t]
-                    if "tiles_gapped" in results:
-                        results["tiles_gapped"].append(t)
-                    else:
-                        results["tiles_gapped"] = [t]
-                    break
-            except:
-                logger.exception(f"Unreachable Error while determining if pair is disjoint. Tile will be excluded. {pair=}")
-                del tile_to_state_configs[t]
-            else:
-                logger.debug("No errors while performing gap check.")
+        try:
+            tile_gapped = is_tile_gapped(t, tile_to_state_configs[t], satellite_end_dates, coverage_end_dates)
+        except:
+            logger.exception(f"Unreachable Error while performing gap check. Tile will be excluded. tile_id={t}")
+            del tile_to_state_configs[t]
+            continue
+        if tile_gapped:
+            del tile_to_state_configs[t]
+            results.setdefault("tiles_gapped", []).append(t)
+        else:
+            logger.debug("No errors while performing gap check.")
     results["tiles_gapless"] = list(tile_to_state_configs.keys())
 
-    # For each group, submit ONLY the oldest (lowest aci) NULL batch
+    # For each group, submit ONLY the oldest (earliest acquired) NULL batch
 
     tile_to_unique_oldest_state_configs = {}
     for tile_id, state_configs in tile_to_state_configs.items():
@@ -202,6 +206,67 @@ def evaluate(filter_tile_id):
 
     logger.info(f"{results=}")
     return results
+
+
+def acquisition_ts(state_config) -> str:
+    # an S1C pass and the S1D pass 6 days after it share an aci, so aci cannot order a tile's batches
+    return min(granule_id_to_acquisition_timestamp(g) for g in state_config["rtc_granule_ids"])
+
+
+def is_tile_gapped(tile_id, state_configs, satellite_end_dates, coverage_end_dates) -> bool:
+    head = min((sc for sc in state_configs if sc.get("status") == "NULL"), key=acquisition_ts, default=None)
+    if head is None:
+        return False
+    head_acq_ts = isoparse(acquisition_ts(head))
+    scs_by_agn_sat = defaultdict(list)
+    for sc in state_configs:
+        if isoparse(acquisition_ts(sc)) <= head_acq_ts:
+            scs_by_agn_sat[(sc["agn"], sc["satellite"])].append(sc)
+
+    for (agn, satellite), scs in scs_by_agn_sat.items():
+        scs.sort(key=lambda sc: sc["aci"])
+        for a, b in pairwise(scs):
+            if b["aci"] - a["aci"] > 1:
+                logger.info(f'Skipping tile_id={tile_id}. {agn=} {satellite=} pair disjoint. {a["batch_id"]=}, {b["batch_id"]=}')
+                return True
+
+        # the sequence's next pass is missing when it was due before the next batch to submit
+        next_pass_due = isoparse(acquisition_ts(scs[-1])) + PASS_INTERVAL
+        end = sequence_end(satellite, scs[-1], satellite_end_dates, coverage_end_dates)
+        if head_acq_ts > next_pass_due + PASS_TOLERANCE and (end is None or next_pass_due < end):
+            logger.info(f'Skipping tile_id={tile_id}. {agn=} {satellite=} next pass overdue. {scs[-1]["batch_id"]=}, {next_pass_due=}, {head["batch_id"]=}')
+            return True
+    return False
+
+
+def sequence_end(satellite, state_config, satellite_end_dates, coverage_end_dates) -> datetime | None:
+    ends = [satellite_end_dates[satellite]] if satellite in satellite_end_dates else []
+    burst_ends = [
+        burst_coverage_end(granule_id_to_burst_id(g), coverage_end_dates.get(satellite, []))
+        for g in state_config["rtc_granule_ids"]
+    ]
+    # coverage has ended only once it has ended for every burst of the batch
+    if burst_ends and None not in burst_ends:
+        ends.append(max(burst_ends))
+    return min(ends, default=None)
+
+
+def burst_coverage_end(burst_id, ranges) -> datetime | None:
+    track, burst = _track_and_burst(burst_id)
+    return first((end for (t, lo, hi), end in ranges if t == track and lo <= burst <= hi), None)
+
+
+def parse_burst_range(burst_range: str) -> tuple[int, int, int]:
+    """T156-334236..T156-334243 -> (156, 334236, 334243), any subswath"""
+    (track, lo), (hi_track, hi) = (_track_and_burst(b) for b in burst_range.split(".."))
+    if track != hi_track:
+        raise ValueError(f"burst range spans tracks: {burst_range}")
+    return track, lo, hi
+
+
+def _track_and_burst(burst_id) -> tuple[int, int]:
+    track, burst = burst_id.split("-")[:2]
+    return int(track.removeprefix("T")), int(burst)
 
 
 def load_job_context() -> dict:
