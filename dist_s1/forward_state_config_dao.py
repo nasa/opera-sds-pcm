@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, UTC
 from dist_s1.dataset_util import create_ds_dataset_json, write_ds_dataset_json, write_ds_met_json, create_dataset
 from opera_commons.es_connection import get_grq_es
 from util.grq_client import get_body
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 logger = logging.getLogger(__name__)
 

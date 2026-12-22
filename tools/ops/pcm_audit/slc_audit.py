@@ -13,7 +13,7 @@ from dotenv import dotenv_values
 from elasticsearch import RequestsHttpConnection
 
 from util.grq_client import get_body
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 logging.getLogger("elasticsearch").setLevel(level=logging.WARNING)
 logging.basicConfig(

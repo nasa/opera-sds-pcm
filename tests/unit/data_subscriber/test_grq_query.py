@@ -9,7 +9,7 @@ import pytest
 from data_subscriber import grq_query
 from data_subscriber.cmr import Collection
 from data_subscriber.grq_query import _grq_doc_to_granule, async_query_grq
-from util.opensearch_helpers import pit_scan
+from util.opensearch_util import pit_scan
 
 _MISSING = object()
 
