@@ -66,4 +66,5 @@ module "int-main" {
   podaac_cnm_r_subscription         = var.podaac_cnm_r_subscription
   cnm_accountability_reporting      = var.cnm_accountability_reporting
   ops_reporting                     = var.ops_reporting
+  efs_mount                         = var.efs_mount
 }

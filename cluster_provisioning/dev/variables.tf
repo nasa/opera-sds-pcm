@@ -620,3 +620,11 @@ variable "ops_reporting" {
     error_message = "If enabled, there must be at least one recipient"
   }
 }
+
+variable "efs_mount" {
+  type = object({
+    filesystem_id = string
+    mount_dir     = string
+  })
+  default = null
+}

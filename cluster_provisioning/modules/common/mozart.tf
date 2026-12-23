@@ -94,6 +94,12 @@ resource "aws_instance" "mozart" {
                 }
               }' > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
               /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+
+              if [ "${var.efs_mount != null}" = true ]; then
+                echo "${var.efs_mount.filesystem_id}.efs.us-west-2.amazonaws.com:/ ${var.efs_mount.mount_dir} nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport,_netdev,nofail 0 0"
+                mkdir -p "${var.efs_mount.mount_dir}"
+                mount -a
+              fi
               EOT
   tags = {
     Name  = "${var.project}-${var.venue}-${local.counter}-pcm-${var.mozart["name"]}",
