@@ -1487,3 +1487,11 @@ variable "podaac_cnm_r_subscription" {
     error_message = "Cannot have set_primary_filter == true and set_primary_filter be non-null"
   }
 }
+
+variable "efs_mount" {
+  type = object({
+    filesystem_id = string
+    mount_dir     = string
+  })
+  default = null
+}
