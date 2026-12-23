@@ -1,0 +1,44 @@
+{
+  "index_patterns": ["grq_*_rtc-dist-s1-baseline-state-config-*"],
+  "priority": 10,
+  "template": {
+    "aliases":{
+       "grq":{}
+    },
+    "settings": {
+      "index.lifecycle.name": "opera_grq_ilm_policy",
+      "number_of_shards": 8
+    },
+    "mappings": {
+      "properties": {
+        "location": {
+          "tree": "quadtree",
+          "type": "geo_shape",
+          "ignore_z_value": true
+        },
+        "metadata": {
+          "properties": {
+            "state_config_type":             {"type": "keyword"},
+            "burst_id":                      {"type": "keyword"},
+            "track_number":                  {"type": "integer"},
+            "subswath":                      {"type": "integer"},
+            "sensor":                        {"type": "keyword"},
+            "polarization_set":              {"type": "keyword"},
+            "acquisition_time":              {"type": "date", "format":  "yyyyMMdd'T'HHmmssX"},
+            "current_burst":                 {"type": "object", "enabled":  false},
+            "baseline_bursts":               {"type": "object", "enabled":  false},
+            "expected_baseline_burst_count": {"type": "keyword"},
+            "found_baseline_burst_count":    {"type": "float"},
+            "is_complete":                   {"type": "boolean"},
+            "is_runnable":                   {"type": "boolean"},
+            "complete_runnable_reason":      {"type": "keyword"},
+            "is_skipped":                    {"type": "boolean"},
+            "skipped_reason":                {"type": "keyword"},
+            "re_evals_remaining":            {"type": "integer"},
+            "last_evaluation_time":          {"type": "date", "format": "yyyyMMdd'T'HHmmssX"}
+          }
+        }
+      }
+    }
+  }
+}
