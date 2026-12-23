@@ -655,6 +655,22 @@
           "s3://{{ DATASET_S3_ENDPOINT }}:80/{{ DATASET_BUCKET }}/tmp/ops_report_data/{cre_year}/{cre_month}/{cre_day}/{id}"
         ]
       }
+    },
+    {
+      "ipath": "hysds::data/rtc-dist-s1-baseline-state-config",
+      "level": "STATE-CONFIG",
+      "type": "rtc-dist-s1-baseline-state-config",
+      "match_pattern": "(?P<id>rtc_dist_s1-baseline_(?P<burst_id>T(?P<track_number>\\d{3})-\\d{6}-IW(?P<subswath>[123]))_(?P<acquisition_date>\\d{8}T\\d{6})_(?P<sensor>S1[A-D])_(?P<pol_set>HHHV|VVVH)-state-config)$",
+      "alt_match_pattern": null,
+      "extractor": null
+    },
+    {
+      "ipath": "hysds::data/rtc-dist-s1-baseline-batch",
+      "level": "STATE-CONFIG-BATCH",
+      "type": "rtc-dist-s1-baseline-batch",
+      "match_pattern": "(?P<id>rtc_dist_s1-baseline_batch_(?P<creation_date_time>\\d{8}T\\d{6})_(?P<uid>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}))$",
+      "alt_match_pattern": null,
+      "extractor": null
     }
   ]
 }
