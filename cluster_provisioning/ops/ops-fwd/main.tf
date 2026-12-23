@@ -66,4 +66,5 @@ module "int-main" {
   grq_aws_es_host                   = var.grq_aws_es_host
   ops_password                      = var.ops_password
   podaac_cnm_r_subscription         = var.podaac_cnm_r_subscription
+  efs_mount                         = var.efs_mount
 }

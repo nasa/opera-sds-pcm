@@ -102,6 +102,7 @@ module "common" {
   es_bucket_role_arn                         = var.es_bucket_role_arn
   operator_alarm_email                       = var.operator_alarm_email
   podaac_cnm_r_subscription                  = var.podaac_cnm_r_subscription
+  efs_mount                                  = var.efs_mount
 }
 
 locals {

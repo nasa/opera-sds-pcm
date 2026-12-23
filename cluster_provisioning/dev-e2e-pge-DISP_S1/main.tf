@@ -112,6 +112,7 @@ module "common" {
   es_cluster_mode                            = var.es_cluster_mode
   operator_alarm_email                       = var.operator_alarm_email
   podaac_cnm_r_subscription                  = var.podaac_cnm_r_subscription
+  efs_mount                                  = var.efs_mount
 }
 
 locals {

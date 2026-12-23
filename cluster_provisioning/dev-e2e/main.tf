@@ -115,6 +115,7 @@ module "common" {
   operator_alarm_email                       = var.operator_alarm_email
   podaac_cnm_r_subscription                  = var.podaac_cnm_r_subscription
   ops_reporting                              = var.ops_reporting
+  efs_mount                                  = var.efs_mount
 }
 
 locals {
